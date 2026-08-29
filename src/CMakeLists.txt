@@ -35,6 +35,8 @@ target_sources(kitsicore PRIVATE
     xmpp/xmppclient.h
     jitsi/jitsiconference.cpp
     jitsi/jitsiconference.h
+    jitsi/colibrichannel.cpp
+    jitsi/colibrichannel.h
     sdp/jinglesdp.cpp
     sdp/jinglesdp.h
     portal/cameraportal.cpp

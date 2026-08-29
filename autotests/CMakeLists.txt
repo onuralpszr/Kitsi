@@ -10,3 +10,8 @@ add_executable(cameraportaltest cameraportaltest.cpp)
 target_link_libraries(cameraportaltest PRIVATE kitsicore Qt6::Test)
 add_test(NAME cameraportaltest COMMAND cameraportaltest)
 ecm_mark_as_test(cameraportaltest)
+
+add_executable(colibrichanneltest colibrichanneltest.cpp)
+target_link_libraries(colibrichanneltest PRIVATE kitsicore Qt6::Test)
+add_test(NAME colibrichanneltest COMMAND colibrichanneltest)
+ecm_mark_as_test(colibrichanneltest)
