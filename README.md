@@ -13,8 +13,33 @@ the dependency tree.
 
 ## Status
 
-Early development. The application currently renders a test pattern through the QML video sink and
-does not yet join conferences.
+Early development, and usable for text only so far.
+
+Working today:
+
+* Joining a conference over XMPP, anonymously, including the focus handshake and the chat room
+* Room chat, both reading and sending, with the history the room replays on join
+* The participant list
+* Local camera preview and picking which camera and microphone to use
+* A prejoin screen for your name, the conference address, and camera and microphone toggles
+
+Not working yet, so you can be read but not seen or heard:
+
+* Sending or receiving audio
+* Sending or receiving video
+
+## Tools
+
+`kitsi-probe` is a headless client used to develop against the protocol:
+
+```
+kitsi-probe https://meet.example.org/room --nick yourname --save-offer offer.xml
+kitsi-probe --translate offer.xml
+```
+
+The first joins a conference and prints every stanza exchanged. The second converts a captured
+Jingle offer into SDP without touching the network, which is how the translation layer is
+debugged.
 
 ## Building
 
