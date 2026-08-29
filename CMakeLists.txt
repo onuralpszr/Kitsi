@@ -26,7 +26,7 @@ include(FeatureSummary)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-find_package(Qt6 ${QT_MIN_VERSION} REQUIRED COMPONENTS Core Gui Widgets Qml Quick QuickControls2 Network WebSockets)
+find_package(Qt6 ${QT_MIN_VERSION} REQUIRED COMPONENTS Core Gui Widgets Qml Quick QuickControls2 Network WebSockets Xml)
 find_package(KF6 ${KF_MIN_VERSION} REQUIRED COMPONENTS CoreAddons I18n Config Kirigami Notifications)
 
 find_package(PkgConfig REQUIRED)
@@ -43,6 +43,7 @@ ecm_set_disabled_deprecation_versions(
 )
 
 add_subdirectory(src)
+add_subdirectory(tools)
 
 install(FILES org.kde.kitsi.desktop DESTINATION ${KDE_INSTALL_APPDIR})
 install(FILES org.kde.kitsi.metainfo.xml DESTINATION ${KDE_INSTALL_METAINFODIR})

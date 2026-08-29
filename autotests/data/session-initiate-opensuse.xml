@@ -1,0 +1,138 @@
+<!--
+SPDX-FileCopyrightText: none
+SPDX-License-Identifier: CC0-1.0
+
+A real session-initiate captured from meet.opensuse.org with kitsi-probe.
+ICE passwords and DTLS fingerprints have been replaced with placeholders.
+-->
+  <jingle xmlns="urn:xmpp:jingle:1" action="session-initiate" initiator="focus@auth.meet.opensuse.org/focus" sid="8m7kd2rsu46aq">
+    <content xmlns="urn:xmpp:jingle:1" creator="initiator" name="audio" senders="both">
+      <description xmlns="urn:xmpp:jingle:apps:rtp:1" maxptime="60" media="audio">
+        <payload-type xmlns="urn:xmpp:jingle:apps:rtp:1" channels="2" clockrate="48000" id="111" name="opus">
+          <parameter xmlns="urn:xmpp:jingle:apps:rtp:1" name="minptime" value="10"/>
+          <parameter xmlns="urn:xmpp:jingle:apps:rtp:1" name="useinbandfec" value="1"/>
+          <rtcp-fb xmlns="urn:xmpp:jingle:apps:rtp:rtcp-fb:0" type="transport-cc"/>
+        </payload-type>
+        <payload-type xmlns="urn:xmpp:jingle:apps:rtp:1" clockrate="8000" id="126" name="telephone-event"/>
+        <rtp-hdrext xmlns="urn:xmpp:jingle:apps:rtp:rtp-hdrext:0" id="1" uri="urn:ietf:params:rtp-hdrext:ssrc-audio-level"/>
+        <rtp-hdrext xmlns="urn:xmpp:jingle:apps:rtp:rtp-hdrext:0" id="5" uri="http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01"/>
+        <extmap-allow-mixed xmlns="urn:xmpp:jingle:apps:rtp:rtp-hdrext:0"/>
+        <rtcp-mux xmlns="urn:xmpp:jingle:apps:rtp:1"/>
+        <source xmlns="urn:xmpp:jingle:apps:rtp:ssma:0" name="9a461b1c-a0" ssrc="717458583">
+          <ssrc-info xmlns="http://jitsi.org/jitmeet" owner="9a461b1c"/>
+          <parameter xmlns="urn:xmpp:jingle:apps:rtp:1" name="msid" value="9a461b1c-audio-0-1 239d24e8-c2ee-40f2-84e5-4f43cb8cb223-1"/>
+        </source>
+        <source xmlns="urn:xmpp:jingle:apps:rtp:ssma:0" name="jvb-a0" ssrc="67471290">
+          <ssrc-info xmlns="http://jitsi.org/jitmeet" owner="jvb"/>
+          <parameter xmlns="urn:xmpp:jingle:apps:rtp:1" name="msid" value="mixedmslabel mixedlabelaudio0"/>
+        </source>
+        <source xmlns="urn:xmpp:jingle:apps:rtp:ssma:0" name="62738faa-a0" ssrc="997919135">
+          <ssrc-info xmlns="http://jitsi.org/jitmeet" owner="62738faa"/>
+          <parameter xmlns="urn:xmpp:jingle:apps:rtp:1" name="msid" value="62738faa-audio-0-1 2026be0d-0813-4a14-b912-31f0a4c4d520-1"/>
+        </source>
+      </description>
+      <transport xmlns="urn:xmpp:jingle:transports:ice-udp:1" pwd="SCRUBBEDICEPASSWORD" ufrag="f5aon1k17o6hhr">
+        <web-socket xmlns="http://jitsi.org/protocol/colibri" url="wss://meet.opensuse.org:443/colibri-ws/jvb1/cff96bdb4f9926bc/16a179f6?pwd=SCRUBBED"/>
+        <rtcp-mux xmlns="urn:xmpp:jingle:transports:ice-udp:1"/>
+        <fingerprint xmlns="urn:xmpp:jingle:apps:dtls:0" hash="sha-256" required="false" setup="actpass">AA:BB:CC:DD:EE:FF</fingerprint>
+        <candidate xmlns="urn:xmpp:jingle:transports:ice-udp:1" component="1" foundation="1" generation="0" id="682b95ae689263810ffffffffe130ff5b" ip="2a07:de40:b281:120:10:150:34:1" network="0" port="10000" priority="2130706431" protocol="udp" type="host"/>
+        <candidate xmlns="urn:xmpp:jingle:transports:ice-udp:1" component="1" foundation="2" generation="0" id="6358853b689263810ffb40ab" ip="10.150.34.1" network="0" port="10000" priority="2130706431" protocol="udp" type="host"/>
+        <candidate xmlns="urn:xmpp:jingle:transports:ice-udp:1" component="1" foundation="3" generation="0" id="31fd93c0689263810ffffffffc8ecfea0" ip="195.135.223.246" network="0" port="10000" priority="1677724415" protocol="udp" rel-addr="10.150.34.1" rel-port="10000" type="srflx"/>
+      </transport>
+    </content>
+    <content xmlns="urn:xmpp:jingle:1" creator="initiator" name="video" senders="both">
+      <description xmlns="urn:xmpp:jingle:apps:rtp:1" media="video">
+        <payload-type xmlns="urn:xmpp:jingle:apps:rtp:1" clockrate="90000" id="100" name="VP8">
+          <rtcp-fb xmlns="urn:xmpp:jingle:apps:rtp:rtcp-fb:0" subtype="fir" type="ccm"/>
+          <rtcp-fb xmlns="urn:xmpp:jingle:apps:rtp:rtcp-fb:0" type="nack"/>
+          <rtcp-fb xmlns="urn:xmpp:jingle:apps:rtp:rtcp-fb:0" subtype="pli" type="nack"/>
+          <rtcp-fb xmlns="urn:xmpp:jingle:apps:rtp:rtcp-fb:0" type="transport-cc"/>
+        </payload-type>
+        <payload-type xmlns="urn:xmpp:jingle:apps:rtp:1" clockrate="90000" id="107" name="H264">
+          <rtcp-fb xmlns="urn:xmpp:jingle:apps:rtp:rtcp-fb:0" subtype="fir" type="ccm"/>
+          <rtcp-fb xmlns="urn:xmpp:jingle:apps:rtp:rtcp-fb:0" type="nack"/>
+          <rtcp-fb xmlns="urn:xmpp:jingle:apps:rtp:rtcp-fb:0" subtype="pli" type="nack"/>
+          <rtcp-fb xmlns="urn:xmpp:jingle:apps:rtp:rtcp-fb:0" type="transport-cc"/>
+          <parameter xmlns="urn:xmpp:jingle:apps:rtp:1" name="profile-level-id" value="42e01f;level-asymmetry-allowed=1;packetization-mode=1;"/>
+        </payload-type>
+        <payload-type xmlns="urn:xmpp:jingle:apps:rtp:1" clockrate="90000" id="101" name="VP9">
+          <rtcp-fb xmlns="urn:xmpp:jingle:apps:rtp:rtcp-fb:0" subtype="fir" type="ccm"/>
+          <rtcp-fb xmlns="urn:xmpp:jingle:apps:rtp:rtcp-fb:0" type="nack"/>
+          <rtcp-fb xmlns="urn:xmpp:jingle:apps:rtp:rtcp-fb:0" subtype="pli" type="nack"/>
+          <rtcp-fb xmlns="urn:xmpp:jingle:apps:rtp:rtcp-fb:0" type="transport-cc"/>
+        </payload-type>
+        <payload-type xmlns="urn:xmpp:jingle:apps:rtp:1" clockrate="90000" id="96" name="rtx">
+          <parameter xmlns="urn:xmpp:jingle:apps:rtp:1" name="apt" value="100"/>
+          <rtcp-fb xmlns="urn:xmpp:jingle:apps:rtp:rtcp-fb:0" subtype="fir" type="ccm"/>
+          <rtcp-fb xmlns="urn:xmpp:jingle:apps:rtp:rtcp-fb:0" type="nack"/>
+          <rtcp-fb xmlns="urn:xmpp:jingle:apps:rtp:rtcp-fb:0" subtype="pli" type="nack"/>
+        </payload-type>
+        <payload-type xmlns="urn:xmpp:jingle:apps:rtp:1" clockrate="90000" id="97" name="rtx">
+          <parameter xmlns="urn:xmpp:jingle:apps:rtp:1" name="apt" value="101"/>
+          <rtcp-fb xmlns="urn:xmpp:jingle:apps:rtp:rtcp-fb:0" subtype="fir" type="ccm"/>
+          <rtcp-fb xmlns="urn:xmpp:jingle:apps:rtp:rtcp-fb:0" type="nack"/>
+          <rtcp-fb xmlns="urn:xmpp:jingle:apps:rtp:rtcp-fb:0" subtype="pli" type="nack"/>
+        </payload-type>
+        <payload-type xmlns="urn:xmpp:jingle:apps:rtp:1" clockrate="90000" id="99" name="rtx">
+          <parameter xmlns="urn:xmpp:jingle:apps:rtp:1" name="apt" value="107"/>
+        </payload-type>
+        <rtp-hdrext xmlns="urn:xmpp:jingle:apps:rtp:rtp-hdrext:0" id="3" uri="http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time"/>
+        <rtp-hdrext xmlns="urn:xmpp:jingle:apps:rtp:rtp-hdrext:0" id="5" uri="http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01"/>
+        <extmap-allow-mixed xmlns="urn:xmpp:jingle:apps:rtp:rtp-hdrext:0"/>
+        <rtcp-mux xmlns="urn:xmpp:jingle:apps:rtp:1"/>
+        <source xmlns="urn:xmpp:jingle:apps:rtp:ssma:0" name="9a461b1c-v0" ssrc="3534441036" videoType="camera">
+          <ssrc-info xmlns="http://jitsi.org/jitmeet" owner="9a461b1c"/>
+          <parameter xmlns="urn:xmpp:jingle:apps:rtp:1" name="msid" value="9a461b1c-video-0-1 4e43fb31-6535-49f9-8fee-b81514e5d5f0-1"/>
+        </source>
+        <source xmlns="urn:xmpp:jingle:apps:rtp:ssma:0" name="9a461b1c-v0" ssrc="3370750116" videoType="camera">
+          <ssrc-info xmlns="http://jitsi.org/jitmeet" owner="9a461b1c"/>
+          <parameter xmlns="urn:xmpp:jingle:apps:rtp:1" name="msid" value="9a461b1c-video-0-1 4e43fb31-6535-49f9-8fee-b81514e5d5f0-1"/>
+        </source>
+        <source xmlns="urn:xmpp:jingle:apps:rtp:ssma:0" name="jvb-v0" ssrc="4136387743">
+          <ssrc-info xmlns="http://jitsi.org/jitmeet" owner="jvb"/>
+          <parameter xmlns="urn:xmpp:jingle:apps:rtp:1" name="msid" value="mixedmslabel mixedlabelvideo0"/>
+        </source>
+        <source xmlns="urn:xmpp:jingle:apps:rtp:ssma:0" name="62738faa-v0" ssrc="2420615112" videoType="camera">
+          <ssrc-info xmlns="http://jitsi.org/jitmeet" owner="62738faa"/>
+          <parameter xmlns="urn:xmpp:jingle:apps:rtp:1" name="msid" value="62738faa-video-0-1 f0a9c7fa-8c6c-4e5c-9503-9e791897ff8f-1"/>
+        </source>
+        <source xmlns="urn:xmpp:jingle:apps:rtp:ssma:0" name="62738faa-v0" ssrc="1427724373" videoType="camera">
+          <ssrc-info xmlns="http://jitsi.org/jitmeet" owner="62738faa"/>
+          <parameter xmlns="urn:xmpp:jingle:apps:rtp:1" name="msid" value="62738faa-video-0-1 f0a9c7fa-8c6c-4e5c-9503-9e791897ff8f-1"/>
+        </source>
+        <source xmlns="urn:xmpp:jingle:apps:rtp:ssma:0" name="62738faa-v1" ssrc="1579644673" videoType="desktop">
+          <ssrc-info xmlns="http://jitsi.org/jitmeet" owner="62738faa"/>
+          <parameter xmlns="urn:xmpp:jingle:apps:rtp:1" name="msid" value="62738faa-video-1-1 2181357f-bcb4-4f7e-9dc2-7956aab8cae4-1"/>
+        </source>
+        <source xmlns="urn:xmpp:jingle:apps:rtp:ssma:0" name="62738faa-v1" ssrc="4168305025" videoType="desktop">
+          <ssrc-info xmlns="http://jitsi.org/jitmeet" owner="62738faa"/>
+          <parameter xmlns="urn:xmpp:jingle:apps:rtp:1" name="msid" value="62738faa-video-1-1 2181357f-bcb4-4f7e-9dc2-7956aab8cae4-1"/>
+        </source>
+        <ssrc-group xmlns="urn:xmpp:jingle:apps:rtp:ssma:0" semantics="FID">
+          <source xmlns="urn:xmpp:jingle:apps:rtp:ssma:0" ssrc="3534441036"/>
+          <source xmlns="urn:xmpp:jingle:apps:rtp:ssma:0" ssrc="3370750116"/>
+        </ssrc-group>
+        <ssrc-group xmlns="urn:xmpp:jingle:apps:rtp:ssma:0" semantics="FID">
+          <source xmlns="urn:xmpp:jingle:apps:rtp:ssma:0" ssrc="2420615112"/>
+          <source xmlns="urn:xmpp:jingle:apps:rtp:ssma:0" ssrc="1427724373"/>
+        </ssrc-group>
+        <ssrc-group xmlns="urn:xmpp:jingle:apps:rtp:ssma:0" semantics="FID">
+          <source xmlns="urn:xmpp:jingle:apps:rtp:ssma:0" ssrc="4168305025"/>
+          <source xmlns="urn:xmpp:jingle:apps:rtp:ssma:0" ssrc="1579644673"/>
+        </ssrc-group>
+      </description>
+      <transport xmlns="urn:xmpp:jingle:transports:ice-udp:1" pwd="SCRUBBEDICEPASSWORD" ufrag="f5aon1k17o6hhr">
+        <web-socket xmlns="http://jitsi.org/protocol/colibri" url="wss://meet.opensuse.org:443/colibri-ws/jvb1/cff96bdb4f9926bc/16a179f6?pwd=SCRUBBED"/>
+        <rtcp-mux xmlns="urn:xmpp:jingle:transports:ice-udp:1"/>
+        <fingerprint xmlns="urn:xmpp:jingle:apps:dtls:0" hash="sha-256" required="false" setup="actpass">AA:BB:CC:DD:EE:FF</fingerprint>
+        <candidate xmlns="urn:xmpp:jingle:transports:ice-udp:1" component="1" foundation="1" generation="0" id="682b95ae689263810ffffffffe130ff5b" ip="2a07:de40:b281:120:10:150:34:1" network="0" port="10000" priority="2130706431" protocol="udp" type="host"/>
+        <candidate xmlns="urn:xmpp:jingle:transports:ice-udp:1" component="1" foundation="2" generation="0" id="6358853b689263810ffb40ab" ip="10.150.34.1" network="0" port="10000" priority="2130706431" protocol="udp" type="host"/>
+        <candidate xmlns="urn:xmpp:jingle:transports:ice-udp:1" component="1" foundation="3" generation="0" id="31fd93c0689263810ffffffffc8ecfea0" ip="195.135.223.246" network="0" port="10000" priority="1677724415" protocol="udp" rel-addr="10.150.34.1" rel-port="10000" type="srflx"/>
+      </transport>
+    </content>
+    <group xmlns="urn:xmpp:jingle:apps:grouping:0" semantics="BUNDLE">
+      <content xmlns="urn:xmpp:jingle:apps:grouping:0" name="audio"/>
+      <content xmlns="urn:xmpp:jingle:apps:grouping:0" name="video"/>
+    </group>
+    <bridge-session xmlns="http://jitsi.org/protocol/focus" id="e89143dc-4de1-42ce-8c1f-926eaefc1154"/>
+  </jingle>

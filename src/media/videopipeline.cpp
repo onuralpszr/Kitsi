@@ -6,7 +6,7 @@
 #include <QQuickItem>
 #include <QTimer>
 
-#include "kitsi_debug.h"
+#include "kitsi_media_debug.h"
 
 VideoPipeline::VideoPipeline(QObject *parent)
     : QObject(parent)
