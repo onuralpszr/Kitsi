@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: none
+# SPDX-License-Identifier: CC0-1.0
+---
+Language: Cpp
+BasedOnStyle: WebKit
+AlwaysBreakBeforeMultilineStrings: false
+BraceWrapping:
+  AfterClass: true
+  AfterControlStatement: false
+  AfterEnum: false
+  AfterFunction: true
+  AfterNamespace: false
+  AfterObjCDeclaration: false
+  AfterStruct: true
+  AfterUnion: false
+  BeforeCatch: false
+  BeforeElse: false
+  IndentBraces: false
+BreakBeforeBraces: Custom
+ColumnLimit: 120
+IndentWidth: 4
+NamespaceIndentation: None
+PointerAlignment: Right
+SortIncludes: true
+SpaceAfterTemplateKeyword: false
+Standard: Cpp11

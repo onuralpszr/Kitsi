@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-FileCopyrightText: 2026 Onuralp SEZER <thunderbirdtr@fedoraproject.org> -->
+<!-- SPDX-License-Identifier: CC0-1.0 -->
+<component type="desktop-application">
+  <id>org.kde.kitsi</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>Kitsi</name>
+  <summary>Join Jitsi Meet conferences natively</summary>
+  <description>
+    <p>
+      Kitsi is a native Jitsi Meet client built with Qt and KDE Frameworks. It talks to
+      Jitsi directly over XMPP and WebRTC rather than embedding a web browser, so calls
+      use a fraction of the memory of the web client and behave like a normal Plasma
+      application.
+    </p>
+  </description>
+  <launchable type="desktop-id">org.kde.kitsi.desktop</launchable>
+  <url type="homepage">https://invent.kde.org/</url>
+  <developer id="org.kde">
+    <name>KDE Community</name>
+  </developer>
+  <provides>
+    <binary>kitsi</binary>
+  </provides>
+  <releases>
+    <release version="0.1.0" date="2026-08-30" type="development">
+      <description>
+        <p>Initial development release.</p>
+      </description>
+    </release>
+  </releases>
+  <content_rating type="oars-1.1">
+    <content_attribute id="social-audio">intense</content_attribute>
+    <content_attribute id="social-chat">intense</content_attribute>
+  </content_rating>
+</component>

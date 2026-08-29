@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: 2026 Onuralp SEZER <thunderbirdtr@fedoraproject.org>
+# SPDX-License-Identifier: CC0-1.0
+[Desktop Entry]
+Name=Kitsi
+GenericName=Video Conferencing
+Comment=Join Jitsi Meet conferences natively
+Exec=kitsi %u
+Icon=org.kde.kitsi
+Terminal=false
+Type=Application
+Categories=Qt;KDE;Network;VideoConference;
+MimeType=x-scheme-handler/jitsi-meet;
+StartupNotify=true
+X-DBUS-ServiceName=org.kde.kitsi
