@@ -37,6 +37,8 @@ target_sources(kitsicore PRIVATE
     jitsi/jitsiconference.h
     sdp/jinglesdp.cpp
     sdp/jinglesdp.h
+    portal/cameraportal.cpp
+    portal/cameraportal.h
     ${kitsi_debug_SRCS}
 )
 
@@ -47,9 +49,11 @@ target_include_directories(kitsicore PUBLIC
 
 target_link_libraries(kitsicore PUBLIC
     Qt6::Core
+    Qt6::DBus
     Qt6::Network
     Qt6::WebSockets
     Qt6::Xml
+    PkgConfig::GStreamer
 )
 
 add_executable(kitsi)
@@ -87,6 +91,7 @@ target_link_libraries(kitsi PRIVATE
     kitsicore
     Qt6::Gui
     Qt6::Widgets
+    Qt6::DBus
     Qt6::Qml
     Qt6::Quick
     Qt6::QuickControls2

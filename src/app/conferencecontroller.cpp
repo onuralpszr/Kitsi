@@ -11,18 +11,31 @@
 #include "jitsi/jitsiconference.h"
 #include "media/videopipeline.h"
 #include "mediadevices.h"
+#include "portal/cameraportal.h"
 
 ConferenceController::ConferenceController(QObject *parent)
     : QObject(parent)
     , m_conference(new JitsiConference(this))
     , m_preview(new VideoPipeline(this))
     , m_devices(new MediaDevices(this))
+    , m_portal(new CameraPortal(this))
     , m_previewRetryTimer(new QTimer(this))
 {
     loadSettings();
 
     m_previewRetryTimer->setInterval(300);
     connect(m_previewRetryTimer, &QTimer::timeout, this, &ConferenceController::attemptPreview);
+
+    connect(m_portal, &CameraPortal::accessGranted, this, [this]() {
+        m_waitingForPortal = false;
+        attemptPreview();
+    });
+
+    connect(m_portal, &CameraPortal::accessDenied, this, [this](const QString &reason) {
+        m_waitingForPortal = false;
+        m_previewRetryTimer->stop();
+        setErrorMessage(reason);
+    });
 
     connect(m_preview, &VideoPipeline::errorOccurred, this, &ConferenceController::setErrorMessage);
 
@@ -166,21 +179,21 @@ void ConferenceController::attemptPreview()
         return;
     }
 
-    GstElement *source = m_devices->createSource(m_cameraId);
-    if (!source) {
-        // No camera chosen yet, or the chosen one went away, so fall back to the
-        // first one the system reports.
-        const QVariantList cameras = m_devices->cameras();
-        if (!cameras.isEmpty()) {
-            const QString first = cameras.constFirst().toMap().value(QStringLiteral("id")).toString();
-            source = m_devices->createSource(first);
-            if (source) {
-                m_cameraId = first;
-                Q_EMIT cameraIdChanged();
-            }
-        }
+    if (m_waitingForPortal) {
+        // The portal is showing a permission prompt, so nothing to do until it answers.
+        m_previewRetryTimer->stop();
+        return;
     }
 
+    if (needsPortal() && m_portal->pipeWireFd() < 0) {
+        m_previewRetryTimer->stop();
+        m_waitingForPortal = true;
+        setStatusMessage(tr("Waiting for camera permission."));
+        m_portal->requestAccess();
+        return;
+    }
+
+    GstElement *source = createCameraSource();
     if (!source) {
         m_previewRetryTimer->stop();
         setErrorMessage(tr("No camera was found."));
@@ -252,6 +265,48 @@ void ConferenceController::sendChatMessage(const QString &body)
         return;
     }
     m_conference->sendChatMessage(trimmed);
+}
+
+bool ConferenceController::needsPortal() const
+{
+    // In a sandbox the portal is the only route to a camera. Outside one we prefer
+    // direct access, and fall back to the portal when nothing is visible that way.
+    return CameraPortal::isSandboxed() || m_devices->cameras().isEmpty();
+}
+
+GstElement *ConferenceController::createCameraSource()
+{
+    if (needsPortal()) {
+        const int fd = m_portal->pipeWireFd();
+        if (fd < 0) {
+            return nullptr;
+        }
+
+        GstElement *source = gst_element_factory_make("pipewiresrc", nullptr);
+        if (!source) {
+            return nullptr;
+        }
+        g_object_set(source, "fd", fd, nullptr);
+        return source;
+    }
+
+    if (GstElement *source = m_devices->createSource(m_cameraId)) {
+        return source;
+    }
+
+    // The chosen camera is gone, or none has been chosen yet, so take the first.
+    const QVariantList cameras = m_devices->cameras();
+    if (cameras.isEmpty()) {
+        return nullptr;
+    }
+
+    const QString first = cameras.constFirst().toMap().value(QStringLiteral("id")).toString();
+    GstElement *source = m_devices->createSource(first);
+    if (source) {
+        m_cameraId = first;
+        Q_EMIT cameraIdChanged();
+    }
+    return source;
 }
 
 void ConferenceController::setState(State state)

@@ -8,11 +8,14 @@
 #include <QQuickItem>
 #include <QTimer>
 
+#include <gst/gst.h>
+
 #include "conferencemodels.h"
 
 class JitsiConference;
 class VideoPipeline;
 class MediaDevices;
+class CameraPortal;
 
 /**
  * What the QML layer talks to: the settings chosen before joining, the join itself,
@@ -104,10 +107,15 @@ private:
     void setErrorMessage(const QString &message);
     void loadSettings();
     void attemptPreview();
+    /** True when the camera has to be reached through the desktop portal. */
+    bool needsPortal() const;
+    GstElement *createCameraSource();
 
     JitsiConference *m_conference = nullptr;
     VideoPipeline *m_preview = nullptr;
     MediaDevices *m_devices = nullptr;
+    CameraPortal *m_portal = nullptr;
+    bool m_waitingForPortal = false;
     ParticipantModel m_participants;
     ChatModel m_chat;
 
