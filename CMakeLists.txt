@@ -21,12 +21,13 @@ include(ECMAddAppIcon)
 include(ECMQtDeclareLoggingCategory)
 include(KDEClangFormat)
 include(KDEGitCommitHooks)
+include(ECMAddTests)
 include(FeatureSummary)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-find_package(Qt6 ${QT_MIN_VERSION} REQUIRED COMPONENTS Core Gui Widgets Qml Quick QuickControls2 Network WebSockets Xml)
+find_package(Qt6 ${QT_MIN_VERSION} REQUIRED COMPONENTS Core Gui Widgets Qml Quick QuickControls2 Network WebSockets Xml Test)
 find_package(KF6 ${KF_MIN_VERSION} REQUIRED COMPONENTS CoreAddons I18n Config Kirigami Notifications)
 
 find_package(PkgConfig REQUIRED)
@@ -45,10 +46,14 @@ ecm_set_disabled_deprecation_versions(
 add_subdirectory(src)
 add_subdirectory(tools)
 
+if (BUILD_TESTING)
+    add_subdirectory(autotests)
+endif()
+
 install(FILES org.kde.kitsi.desktop DESTINATION ${KDE_INSTALL_APPDIR})
 install(FILES org.kde.kitsi.metainfo.xml DESTINATION ${KDE_INSTALL_METAINFODIR})
 
-file(GLOB_RECURSE ALL_CLANG_FORMAT_SOURCE_FILES src/*.cpp src/*.h tools/*.cpp tools/*.h)
+file(GLOB_RECURSE ALL_CLANG_FORMAT_SOURCE_FILES src/*.cpp src/*.h tools/*.cpp tools/*.h autotests/*.cpp autotests/*.h)
 kde_clang_format(${ALL_CLANG_FORMAT_SOURCE_FILES})
 kde_configure_git_pre_commit_hook(CHECKS CLANG_FORMAT)
 

@@ -8,7 +8,12 @@
 #include <QTextStream>
 #include <QTimer>
 
+#include <QDomDocument>
+
+#include <QDomDocument>
+
 #include "jitsi/jitsiconference.h"
+#include "sdp/jinglesdp.h"
 
 /*
  * A headless client that joins a conference and prints every stanza it exchanges.
@@ -36,17 +41,46 @@ int main(int argc, char *argv[])
         QStringLiteral("Give up after this many seconds."), QStringLiteral("seconds"), QStringLiteral("30"));
     const QCommandLineOption saveOption({ QStringLiteral("s"), QStringLiteral("save-offer") },
         QStringLiteral("Write the Jingle session offer to this file."), QStringLiteral("path"));
+    const QCommandLineOption translateOption({ QStringLiteral("T"), QStringLiteral("translate") },
+        QStringLiteral("Translate a saved offer to SDP and exit, without connecting."), QStringLiteral("path"));
     parser.addOption(nickOption);
     parser.addOption(timeoutOption);
     parser.addOption(saveOption);
+    parser.addOption(translateOption);
     parser.process(app);
+
+    QTextStream out(stdout);
+    QTextStream err(stderr);
+
+    if (parser.isSet(translateOption)) {
+        QFile file(parser.value(translateOption));
+        if (!file.open(QIODevice::ReadOnly)) {
+            err << "Could not read " << file.fileName() << "\n";
+            return 1;
+        }
+
+        QDomDocument document;
+        const auto parsed = document.setContent(&file, QDomDocument::ParseOption::UseNamespaceProcessing);
+        if (!parsed) {
+            err << "That file is not valid XML: " << parsed.errorMessage << "\n";
+            return 1;
+        }
+
+        QString error;
+        const JingleSdp::Offer offer = JingleSdp::offerFromJingle(document.documentElement(), &error);
+        if (!offer.isValid()) {
+            err << "Could not translate the offer: " << error << "\n";
+            return 1;
+        }
+
+        out << offer.sdp;
+        out.flush();
+        return 0;
+    }
 
     if (parser.positionalArguments().isEmpty()) {
         parser.showHelp(1);
     }
-
-    QTextStream out(stdout);
-    QTextStream err(stderr);
 
     const ConferenceAddress address = ConferenceAddress::fromUrl(QUrl(parser.positionalArguments().constFirst()));
     if (!address.isValid()) {

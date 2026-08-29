@@ -35,6 +35,8 @@ target_sources(kitsicore PRIVATE
     xmpp/xmppclient.h
     jitsi/jitsiconference.cpp
     jitsi/jitsiconference.h
+    sdp/jinglesdp.cpp
+    sdp/jinglesdp.h
     ${kitsi_debug_SRCS}
 )
 
