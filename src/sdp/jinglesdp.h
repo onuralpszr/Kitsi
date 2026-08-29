@@ -38,6 +38,14 @@ struct Offer
     QString sdp;
     /** Maps each SSRC to the participant that owns it. */
     QHash<quint32, SourceOwner> sources;
+    /**
+     * The codec name the offer used for each payload number.
+     *
+     * GStreamer spells encoding names in upper case while Jitsi uses lower case.
+     * SDP treats them as case insensitive, but the accept is safer echoing back
+     * exactly what was offered.
+     */
+    QHash<QString, QString> payloadNames;
 
     bool isValid() const { return !sdp.isEmpty(); }
 };
@@ -64,6 +72,18 @@ struct LocalSource
  */
 QString acceptFromSdp(
     const QString &answerSdp, const Offer &offer, const QList<LocalSource> &localSources, QString *error = nullptr);
+
+/**
+ * Builds a transport-info stanza for one trickled candidate.
+ *
+ * webrtcbin reports candidates as they are found rather than all at once, and the
+ * focus expects each one to arrive in its own stanza.
+ */
+QString transportInfoFromCandidate(
+    const QString &sid, const QString &mid, const QString &ufrag, const QString &pwd, const QString &candidate);
+
+/** The payload number the offer used for a codec, or -1 when it is absent. */
+int payloadTypeFor(const Offer &offer, const QString &codecName);
 
 /** Parsed form of one SDP media section, exposed for testing. */
 struct MediaSection

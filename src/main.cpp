@@ -49,6 +49,7 @@ int main(int argc, char *argv[])
 
     engine.loadFromModule("org.kde.kitsi", "Main");
     if (engine.rootObjects().isEmpty()) {
+        qWarning("Kitsi could not load its interface. Run with QT_LOGGING_RULES=\"qt.qml*=true\" for detail.");
         return 1;
     }
 

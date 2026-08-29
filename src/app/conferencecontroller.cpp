@@ -339,7 +339,7 @@ void ConferenceController::setErrorMessage(const QString &message)
 void ConferenceController::loadSettings()
 {
     KConfigGroup group(KSharedConfig::openConfig(), QStringLiteral("Conference"));
-    m_serverUrl = group.readEntry("ServerUrl", QString());
+    m_serverUrl = group.readEntry("ServerUrl", QStringLiteral("https://meet.opensuse.org/bar2"));
     m_displayName = group.readEntry("DisplayName", QString());
     m_cameraId = group.readEntry("CameraId", QString());
     m_microphoneId = group.readEntry("MicrophoneId", QString());

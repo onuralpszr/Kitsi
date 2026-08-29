@@ -154,7 +154,9 @@ Offer offerFromJingle(const QDomElement &jingle, QString *error)
         const QList<QDomElement> payloads = childrenNamed(description, "payload-type");
         QStringList payloadIds;
         for (const QDomElement &payload : payloads) {
-            payloadIds.append(payload.attribute(QStringLiteral("id")));
+            const QString id = payload.attribute(QStringLiteral("id"));
+            payloadIds.append(id);
+            offer.payloadNames.insert(id, payload.attribute(QStringLiteral("name")));
         }
 
         QStringList lines;
@@ -325,7 +327,16 @@ QString xmlEscape(const QString &text)
 QString candidateElement(const QString &line)
 {
     // a=candidate:<foundation> <component> <protocol> <priority> <ip> <port> typ <type> ...
-    const QStringList parts = line.mid(12).split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    // webrtcbin reports these without the leading a=, so accept either spelling.
+    QString value = line.trimmed();
+    if (value.startsWith(QLatin1String("a="))) {
+        value = value.mid(2);
+    }
+    if (value.startsWith(QLatin1String("candidate:"))) {
+        value = value.mid(10);
+    }
+
+    const QStringList parts = value.split(QLatin1Char(' '), Qt::SkipEmptyParts);
     if (parts.size() < 8) {
         return QString();
     }
@@ -435,8 +446,10 @@ QString acceptFromSdp(
             }
 
             const QStringList descriptionParts = description.split(QLatin1Char('/'));
-            payloadElements += QStringLiteral("<payload-type id='%1' name='%2'")
-                                   .arg(xmlEscape(id), xmlEscape(descriptionParts.value(0)));
+            // Echo the offer's spelling of the codec name where we know it.
+            const QString codecName = offer.payloadNames.value(id, descriptionParts.value(0));
+            payloadElements
+                += QStringLiteral("<payload-type id='%1' name='%2'").arg(xmlEscape(id), xmlEscape(codecName));
             if (descriptionParts.size() > 1) {
                 payloadElements += QStringLiteral(" clockrate='%1'").arg(xmlEscape(descriptionParts.at(1)));
             }
@@ -554,6 +567,36 @@ QString acceptFromSdp(
     jingle += QStringLiteral("</jingle>");
 
     return jingle;
+}
+
+QString transportInfoFromCandidate(
+    const QString &sid, const QString &mid, const QString &ufrag, const QString &pwd, const QString &candidate)
+{
+    const QString element = candidateElement(candidate);
+    if (element.isEmpty()) {
+        return QString();
+    }
+
+    return QStringLiteral("<jingle xmlns='%1' action='transport-info' sid='%2'>"
+                          "<content xmlns='%1' creator='initiator' name='%3'>"
+                          "<transport xmlns='%4' ufrag='%5' pwd='%6'>%7</transport>"
+                          "</content></jingle>")
+        .arg(QLatin1String(JingleNs), xmlEscape(sid), xmlEscape(mid), QLatin1String(IceNs), xmlEscape(ufrag),
+            xmlEscape(pwd), element);
+}
+
+int payloadTypeFor(const Offer &offer, const QString &codecName)
+{
+    for (auto it = offer.payloadNames.constBegin(); it != offer.payloadNames.constEnd(); ++it) {
+        if (it.value().compare(codecName, Qt::CaseInsensitive) == 0) {
+            bool ok = false;
+            const int payload = it.key().toInt(&ok);
+            if (ok) {
+                return payload;
+            }
+        }
+    }
+    return -1;
 }
 
 QList<MediaSection> parseSdp(const QString &sdp)

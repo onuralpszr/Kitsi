@@ -8,6 +8,10 @@ import org.kde.kitsi
 Kirigami.ApplicationWindow {
     id: root
 
+    // QQmlApplicationEngine does not show windows on its own, so without this the
+    // application starts, runs, and draws nothing anyone can see.
+    visible: true
+
     title: controller.state === ConferenceController.Joined && controller.roomName !== ""
         ? i18nc("@title:window room name", "%1 - Kitsi", controller.roomName)
         : i18nc("@title:window", "Kitsi")

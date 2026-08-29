@@ -3,7 +3,8 @@ SPDX-FileCopyrightText: none
 SPDX-License-Identifier: CC0-1.0
 
 A real session-initiate captured from meet.opensuse.org with kitsi-probe.
-ICE passwords and DTLS fingerprints have been replaced with placeholders.
+ICE passwords and DTLS fingerprints are placeholders, kept the right shape and
+length so the offer still validates.
 -->
   <jingle xmlns="urn:xmpp:jingle:1" action="session-initiate" initiator="focus@auth.meet.opensuse.org/focus" sid="8m7kd2rsu46aq">
     <content xmlns="urn:xmpp:jingle:1" creator="initiator" name="audio" senders="both">
@@ -31,10 +32,10 @@ ICE passwords and DTLS fingerprints have been replaced with placeholders.
           <parameter xmlns="urn:xmpp:jingle:apps:rtp:1" name="msid" value="62738faa-audio-0-1 2026be0d-0813-4a14-b912-31f0a4c4d520-1"/>
         </source>
       </description>
-      <transport xmlns="urn:xmpp:jingle:transports:ice-udp:1" pwd="SCRUBBEDICEPASSWORD" ufrag="f5aon1k17o6hhr">
-        <web-socket xmlns="http://jitsi.org/protocol/colibri" url="wss://meet.opensuse.org:443/colibri-ws/jvb1/cff96bdb4f9926bc/16a179f6?pwd=SCRUBBED"/>
+      <transport xmlns="urn:xmpp:jingle:transports:ice-udp:1" pwd="KitsiScrubbedIcePassword01" ufrag="f5aon1k17o6hhr">
+        <web-socket xmlns="http://jitsi.org/protocol/colibri" url="wss://meet.opensuse.org:443/colibri-ws/jvb1/cff96bdb4f9926bc/16a179f6?pwd=KitsiScrubbedColibriPwd01"/>
         <rtcp-mux xmlns="urn:xmpp:jingle:transports:ice-udp:1"/>
-        <fingerprint xmlns="urn:xmpp:jingle:apps:dtls:0" hash="sha-256" required="false" setup="actpass">AA:BB:CC:DD:EE:FF</fingerprint>
+        <fingerprint xmlns="urn:xmpp:jingle:apps:dtls:0" hash="sha-256" required="false" setup="actpass">0B:12:19:20:27:2E:35:3C:43:4A:51:58:5F:66:6D:74:7B:82:89:90:97:9E:A5:AC:B3:BA:C1:C8:CF:D6:DD:E4</fingerprint>
         <candidate xmlns="urn:xmpp:jingle:transports:ice-udp:1" component="1" foundation="1" generation="0" id="682b95ae689263810ffffffffe130ff5b" ip="2a07:de40:b281:120:10:150:34:1" network="0" port="10000" priority="2130706431" protocol="udp" type="host"/>
         <candidate xmlns="urn:xmpp:jingle:transports:ice-udp:1" component="1" foundation="2" generation="0" id="6358853b689263810ffb40ab" ip="10.150.34.1" network="0" port="10000" priority="2130706431" protocol="udp" type="host"/>
         <candidate xmlns="urn:xmpp:jingle:transports:ice-udp:1" component="1" foundation="3" generation="0" id="31fd93c0689263810ffffffffc8ecfea0" ip="195.135.223.246" network="0" port="10000" priority="1677724415" protocol="udp" rel-addr="10.150.34.1" rel-port="10000" type="srflx"/>
@@ -121,10 +122,10 @@ ICE passwords and DTLS fingerprints have been replaced with placeholders.
           <source xmlns="urn:xmpp:jingle:apps:rtp:ssma:0" ssrc="1579644673"/>
         </ssrc-group>
       </description>
-      <transport xmlns="urn:xmpp:jingle:transports:ice-udp:1" pwd="SCRUBBEDICEPASSWORD" ufrag="f5aon1k17o6hhr">
-        <web-socket xmlns="http://jitsi.org/protocol/colibri" url="wss://meet.opensuse.org:443/colibri-ws/jvb1/cff96bdb4f9926bc/16a179f6?pwd=SCRUBBED"/>
+      <transport xmlns="urn:xmpp:jingle:transports:ice-udp:1" pwd="KitsiScrubbedIcePassword01" ufrag="f5aon1k17o6hhr">
+        <web-socket xmlns="http://jitsi.org/protocol/colibri" url="wss://meet.opensuse.org:443/colibri-ws/jvb1/cff96bdb4f9926bc/16a179f6?pwd=KitsiScrubbedColibriPwd01"/>
         <rtcp-mux xmlns="urn:xmpp:jingle:transports:ice-udp:1"/>
-        <fingerprint xmlns="urn:xmpp:jingle:apps:dtls:0" hash="sha-256" required="false" setup="actpass">AA:BB:CC:DD:EE:FF</fingerprint>
+        <fingerprint xmlns="urn:xmpp:jingle:apps:dtls:0" hash="sha-256" required="false" setup="actpass">0B:12:19:20:27:2E:35:3C:43:4A:51:58:5F:66:6D:74:7B:82:89:90:97:9E:A5:AC:B3:BA:C1:C8:CF:D6:DD:E4</fingerprint>
         <candidate xmlns="urn:xmpp:jingle:transports:ice-udp:1" component="1" foundation="1" generation="0" id="682b95ae689263810ffffffffe130ff5b" ip="2a07:de40:b281:120:10:150:34:1" network="0" port="10000" priority="2130706431" protocol="udp" type="host"/>
         <candidate xmlns="urn:xmpp:jingle:transports:ice-udp:1" component="1" foundation="2" generation="0" id="6358853b689263810ffb40ab" ip="10.150.34.1" network="0" port="10000" priority="2130706431" protocol="udp" type="host"/>
         <candidate xmlns="urn:xmpp:jingle:transports:ice-udp:1" component="1" foundation="3" generation="0" id="31fd93c0689263810ffffffffc8ecfea0" ip="195.135.223.246" network="0" port="10000" priority="1677724415" protocol="udp" rel-addr="10.150.34.1" rel-port="10000" type="srflx"/>

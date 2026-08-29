@@ -36,6 +36,7 @@ pkg_check_modules(GStreamer REQUIRED IMPORTED_TARGET
     gstreamer-video-1.0>=${GSTREAMER_MIN_VERSION}
     gstreamer-gl-1.0>=${GSTREAMER_MIN_VERSION}
     gstreamer-sdp-1.0>=${GSTREAMER_MIN_VERSION}
+    gstreamer-webrtc-1.0>=${GSTREAMER_MIN_VERSION}
 )
 
 ecm_set_disabled_deprecation_versions(

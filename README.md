@@ -28,6 +28,22 @@ Not working yet, so you can be read but not seen or heard:
 * Sending or receiving audio
 * Sending or receiving video
 
+## Seeing what went wrong
+
+On Fedora, and anywhere else Qt is built with journal support, Qt sends warnings to the systemd
+journal rather than the terminal whenever output is not a console. Kitsi's own diagnostics go the
+same way, so a failure can look like silence. Either follow the journal:
+
+```
+journalctl --user -f
+```
+
+or force the messages back to the terminal:
+
+```
+QT_FORCE_STDERR_LOGGING=1 QT_LOGGING_RULES="org.kde.kitsi.*=true" kitsi
+```
+
 ## Tools
 
 `kitsi-probe` is a headless client used to develop against the protocol:

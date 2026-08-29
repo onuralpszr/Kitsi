@@ -41,6 +41,8 @@ target_sources(kitsicore PRIVATE
     sdp/jinglesdp.h
     portal/cameraportal.cpp
     portal/cameraportal.h
+    media/mediasession.cpp
+    media/mediasession.h
     ${kitsi_debug_SRCS}
 )
 
@@ -48,6 +50,9 @@ target_include_directories(kitsicore PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_BINARY_DIR}
 )
+
+# The GStreamer WebRTC API is explicitly marked unstable and warns without this.
+target_compile_definitions(kitsicore PUBLIC GST_USE_UNSTABLE_API)
 
 target_link_libraries(kitsicore PUBLIC
     Qt6::Core
