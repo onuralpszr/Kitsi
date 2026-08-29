@@ -3,7 +3,9 @@
 
 #pragma once
 
+#include <QDateTime>
 #include <QDomElement>
+#include <QHash>
 #include <QObject>
 #include <QUrl>
 
@@ -41,7 +43,12 @@ public:
     void join(const ConferenceAddress &address, const QString &nickname);
     void leave();
 
+    /** Sends a message to the room chat. */
+    void sendChatMessage(const QString &body);
+
     QString endpointId() const;
+    /** The display name last seen for an occupant, falling back to its resource. */
+    QString nicknameFor(const QString &occupantJid) const;
 
 Q_SIGNALS:
     /** We are an occupant of the room. */
@@ -49,6 +56,9 @@ Q_SIGNALS:
     /** Another occupant appeared. */
     void participantJoined(const QString &nickname, const QString &occupantJid);
     void participantLeft(const QString &occupantJid);
+    /** A room chat message. Delayed messages are the room history on join. */
+    void chatMessageReceived(
+        const QString &occupantJid, const QString &body, const QDateTime &timestamp, bool fromHistory);
     /** The focus offered us a session. The media layer takes over from here. */
     void sessionInitiateReceived(const QDomElement &jingle);
     void frameLogged(bool outgoing, const QString &xml);
@@ -67,6 +77,7 @@ private:
     QString m_endpointId;
     QString m_machineUid;
     QString m_focusJid;
+    QHash<QString, QString> m_nicknames;
     QString m_sessionId;
     int m_conferenceAttempts = 0;
     bool m_inRoom = false;

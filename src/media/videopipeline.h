@@ -11,10 +11,10 @@ class QQuickItem;
 class QTimer;
 
 /**
- * Owns a GStreamer pipeline that renders into a QML item through qml6glsink.
+ * A GStreamer pipeline that renders into a QML item through qml6glsink.
  *
- * For now the source is a test pattern. The Jitsi media path replaces the source
- * without changing how the sink is attached to QML.
+ * Today this drives the local camera preview. The conference video path reuses the
+ * same sink attachment, so only the source end changes.
  */
 class VideoPipeline : public QObject
 {
@@ -25,17 +25,22 @@ public:
     ~VideoPipeline() override;
 
     /**
-     * Builds the pipeline and renders into @p videoItem, which must be a
-     * GstGLQt6VideoItem created by QML. Returns false and logs on failure.
+     * Shows @p source in @p videoItem. Takes ownership of @p source, which must be
+     * an unparented capture element. Returns false and reports on failure.
      */
-    bool start(QQuickItem *videoItem);
+    bool startCapture(QQuickItem *videoItem, GstElement *source);
+
+    /** Shows a test pattern, used when there is no camera to show. */
+    bool startTestPattern(QQuickItem *videoItem);
+
     void stop();
+    bool isRunning() const;
 
 Q_SIGNALS:
-    /** Emitted when the pipeline fails after it has started. */
     void errorOccurred(const QString &message);
 
 private:
+    bool run(QQuickItem *videoItem, GstElement *source);
     void drainBus();
 
     GstElement *m_pipeline = nullptr;

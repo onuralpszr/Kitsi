@@ -61,12 +61,26 @@ ecm_add_qml_module(kitsi
 
 target_sources(kitsi PRIVATE
     main.cpp
+    app/conferencecontroller.cpp
+    app/conferencecontroller.h
+    app/conferencemodels.cpp
+    app/conferencemodels.h
+    app/mediadevices.cpp
+    app/mediadevices.h
     media/videopipeline.cpp
     media/videopipeline.h
 )
 
 ecm_target_qml_sources(kitsi SOURCES
     qml/Main.qml
+    qml/PrejoinPage.qml
+    qml/ConferencePage.qml
+)
+
+# The generated QML type registration includes these headers by bare name.
+target_include_directories(kitsi PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/app
+    ${CMAKE_CURRENT_SOURCE_DIR}/media
 )
 
 target_link_libraries(kitsi PRIVATE
@@ -80,6 +94,7 @@ target_link_libraries(kitsi PRIVATE
     KF6::I18n
     KF6::I18nQml
     KF6::ConfigCore
+    KF6::Kirigami
     PkgConfig::GStreamer
 )
 

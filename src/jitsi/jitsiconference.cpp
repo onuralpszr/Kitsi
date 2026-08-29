@@ -76,6 +76,26 @@ JitsiConference::JitsiConference(QObject *parent)
 
 QString JitsiConference::endpointId() const { return m_endpointId; }
 
+QString JitsiConference::nicknameFor(const QString &occupantJid) const
+{
+    const QString nickname = m_nicknames.value(occupantJid);
+    if (!nickname.isEmpty()) {
+        return nickname;
+    }
+    return occupantJid.section(QLatin1Char('/'), 1);
+}
+
+void JitsiConference::sendChatMessage(const QString &body)
+{
+    if (!m_inRoom || body.isEmpty()) {
+        return;
+    }
+
+    m_client->sendFrame(QStringLiteral("<message xmlns='jabber:client' to='%1' type='groupchat' id='%2'>"
+                                       "<body>%3</body></message>")
+            .arg(XmppClient::escape(m_address.roomJid()), XmppClient::randomId(), XmppClient::escape(body)));
+}
+
 void JitsiConference::join(const ConferenceAddress &address, const QString &nickname)
 {
     if (!address.isValid()) {
@@ -200,6 +220,7 @@ void JitsiConference::onElement(const QDomElement &element)
         const QString type = element.attribute(QStringLiteral("type"));
 
         if (type == QLatin1String("unavailable")) {
+            m_nicknames.remove(from);
             Q_EMIT participantLeft(from);
             return;
         }
@@ -220,7 +241,35 @@ void JitsiConference::onElement(const QDomElement &element)
         }
 
         const QString nick = element.firstChildElement(QStringLiteral("nick")).text();
+        m_nicknames.insert(from, nick.isEmpty() ? occupant : nick);
         Q_EMIT participantJoined(nick.isEmpty() ? occupant : nick, from);
+        return;
+    }
+
+    if (tag == QLatin1String("message")) {
+        if (element.attribute(QStringLiteral("type")) != QLatin1String("groupchat")) {
+            return;
+        }
+
+        const QString body = element.firstChildElement(QStringLiteral("body")).text();
+        if (body.isEmpty()) {
+            // Subject changes and typing notices arrive as bodyless messages.
+            return;
+        }
+
+        // A delay element means the room is replaying history to us on join.
+        QDateTime timestamp = QDateTime::currentDateTime();
+        bool fromHistory = false;
+        for (QDomElement child = element.firstChildElement(QStringLiteral("delay")); !child.isNull();
+            child = child.nextSiblingElement(QStringLiteral("delay"))) {
+            const QDateTime stamp = QDateTime::fromString(child.attribute(QStringLiteral("stamp")), Qt::ISODate);
+            if (stamp.isValid()) {
+                timestamp = stamp.toLocalTime();
+                fromHistory = true;
+            }
+        }
+
+        Q_EMIT chatMessageReceived(from, body, timestamp, fromHistory);
         return;
     }
 

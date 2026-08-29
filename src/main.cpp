@@ -3,7 +3,6 @@
 
 #include <QApplication>
 #include <QQmlApplicationEngine>
-#include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
 
@@ -12,8 +11,6 @@
 #include <KLocalizedString>
 
 #include <gst/gst.h>
-
-#include "media/videopipeline.h"
 
 int main(int argc, char *argv[])
 {
@@ -55,11 +52,5 @@ int main(int argc, char *argv[])
         return 1;
     }
 
-    VideoPipeline pipeline;
-    auto *videoItem = engine.rootObjects().constFirst()->findChild<QQuickItem *>(QStringLiteral("videoItem"));
-    pipeline.start(videoItem);
-
-    const int result = app.exec();
-    pipeline.stop();
-    return result;
+    return app.exec();
 }
