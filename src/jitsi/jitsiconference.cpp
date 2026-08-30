@@ -16,6 +16,9 @@ constexpr auto MucNamespace = "http://jabber.org/protocol/muc";
 constexpr auto MucUserNamespace = "http://jabber.org/protocol/muc#user";
 constexpr auto JingleNamespace = "urn:xmpp:jingle:1";
 constexpr auto CapsNamespace = "http://jabber.org/protocol/caps";
+constexpr auto MucAdminNamespace = "http://jabber.org/protocol/muc#admin";
+constexpr auto AudioMuteNamespace = "http://jitsi.org/jitmeet/audio";
+constexpr auto VideoMuteNamespace = "http://jitsi.org/jitmeet/video";
 constexpr int MaxConferenceBackoffSeconds = 120;
 }
 
@@ -69,7 +72,8 @@ JitsiConference::JitsiConference(QObject *parent)
     connect(m_client, &XmppClient::errorOccurred, this, &JitsiConference::errorOccurred);
     connect(m_client, &XmppClient::elementReceived, this, &JitsiConference::onElement);
     connect(m_client, &XmppClient::connected, this, [this](const QString &jid) {
-        Q_EMIT statusChanged(QStringLiteral("Authenticated as %1").arg(jid));
+        qCDebug(KITSI_JITSI) << "Authenticated as" << jid;
+        Q_EMIT statusChanged(tr("Signed in."));
         requestConference();
     });
 }
@@ -82,7 +86,20 @@ QString JitsiConference::nicknameFor(const QString &occupantJid) const
     if (!nickname.isEmpty()) {
         return nickname;
     }
-    return occupantJid.section(QLatin1Char('/'), 1);
+
+    // What is left is the occupant's resource, which is a random identifier and
+    // means nothing to anybody. This happens for messages the room replays from
+    // before we arrived, sent by somebody who has since left. Jitsi's own clients
+    // call that person a Fellow Jitster, and so do we.
+    return tr("Fellow Jitster");
+}
+
+QString JitsiConference::occupantJidFor(const QString &endpointId) const
+{
+    if (endpointId.isEmpty()) {
+        return QString();
+    }
+    return m_address.roomJid() + QLatin1Char('/') + endpointId;
 }
 
 void JitsiConference::sendChatMessage(const QString &body)
@@ -96,10 +113,112 @@ void JitsiConference::sendChatMessage(const QString &body)
             .arg(XmppClient::escape(m_address.roomJid()), XmppClient::randomId(), XmppClient::escape(body)));
 }
 
+bool JitsiConference::isModerator() const { return m_isModerator; }
+
+void JitsiConference::sendJingle(const QString &jingleBody)
+{
+    if (!m_inRoom || jingleBody.isEmpty()) {
+        return;
+    }
+
+    // Everything Jingle goes to the focus occupant rather than to the focus
+    // component that allocated the conference.
+    const QString focus = m_address.roomJid() + QStringLiteral("/focus");
+    m_client->sendIq(focus, QStringLiteral("set"), jingleBody, [](const QDomElement &reply) {
+        if (reply.attribute(QStringLiteral("type")) == QLatin1String("error")) {
+            qCWarning(KITSI_JITSI) << "The focus rejected a Jingle stanza:"
+                                   << reply.firstChildElement(QStringLiteral("error")).firstChildElement().tagName();
+        }
+    });
+}
+
+void JitsiConference::setMuted(bool audioMuted, bool videoMuted)
+{
+    if (m_audioMuted == audioMuted && m_videoMuted == videoMuted) {
+        return;
+    }
+
+    m_audioMuted = audioMuted;
+    m_videoMuted = videoMuted;
+
+    if (m_inRoom) {
+        m_client->sendFrame(presenceStanza());
+    }
+}
+
+void JitsiConference::muteParticipant(const QString &occupantJid, bool audio, bool muted)
+{
+    if (!m_inRoom || !m_isModerator) {
+        return;
+    }
+
+    // The focus does the muting, so a moderator only asks for it. Telling the
+    // occupant directly would be advice rather than an instruction.
+    const QString focus = m_address.roomJid() + QStringLiteral("/focus");
+    const QString payload
+        = QStringLiteral("<%1 xmlns='%2' jid='%3'>%4</%1>")
+              .arg(audio ? QStringLiteral("mute") : QStringLiteral("videomute"),
+                  QLatin1String(audio ? AudioMuteNamespace : VideoMuteNamespace), XmppClient::escape(occupantJid),
+                  muted ? QStringLiteral("true") : QStringLiteral("false"));
+
+    m_client->sendIq(focus, QStringLiteral("set"), payload, [this](const QDomElement &reply) {
+        if (reply.attribute(QStringLiteral("type")) == QLatin1String("error")) {
+            Q_EMIT errorOccurred(tr("The conference would not mute that participant."));
+        }
+    });
+}
+
+void JitsiConference::kickParticipant(const QString &occupantJid)
+{
+    if (!m_inRoom || !m_isModerator) {
+        return;
+    }
+
+    // Removing an occupant is plain MUC administration, so it goes to the room.
+    const QString nick = occupantJid.section(QLatin1Char('/'), 1);
+    const QString payload = QStringLiteral("<query xmlns='%1'><item nick='%2' role='none'/></query>")
+                                .arg(QLatin1String(MucAdminNamespace), XmppClient::escape(nick));
+
+    m_client->sendIq(m_address.roomJid(), QStringLiteral("set"), payload, [this](const QDomElement &reply) {
+        if (reply.attribute(QStringLiteral("type")) == QLatin1String("error")) {
+            Q_EMIT errorOccurred(tr("The room would not remove that participant."));
+        }
+    });
+}
+
+void JitsiConference::setNickname(const QString &nickname)
+{
+    if (m_nickname == nickname || nickname.trimmed().isEmpty()) {
+        return;
+    }
+
+    m_nickname = nickname;
+
+    // Presence is how the room learns anything about us, including our name, so
+    // republishing it is the whole of renaming.
+    if (m_inRoom) {
+        m_client->sendFrame(presenceStanza());
+    }
+}
+
+void JitsiConference::setIdentity(const QString &email, const QString &avatarUrl)
+{
+    if (m_email == email && m_avatarUrl == avatarUrl) {
+        return;
+    }
+
+    m_email = email;
+    m_avatarUrl = avatarUrl;
+
+    if (m_inRoom) {
+        m_client->sendFrame(presenceStanza());
+    }
+}
+
 void JitsiConference::join(const ConferenceAddress &address, const QString &nickname)
 {
     if (!address.isValid()) {
-        Q_EMIT errorOccurred(QStringLiteral("That does not look like a conference address"));
+        Q_EMIT errorOccurred(tr("That does not look like a conference address."));
         return;
     }
 
@@ -107,8 +226,11 @@ void JitsiConference::join(const ConferenceAddress &address, const QString &nick
     m_nickname = nickname;
     m_conferenceAttempts = 0;
     m_inRoom = false;
+    m_isModerator = false;
+    m_moderators.clear();
+    m_nicknames.clear();
 
-    Q_EMIT statusChanged(QStringLiteral("Connecting to %1").arg(address.websocketUrl.toString()));
+    Q_EMIT statusChanged(tr("Connecting."));
     m_client->connectToRoom(address.websocketUrl, address.domain);
 }
 
@@ -124,7 +246,7 @@ void JitsiConference::leave()
 
 void JitsiConference::requestConference()
 {
-    Q_EMIT statusChanged(QStringLiteral("Asking the focus for the conference"));
+    Q_EMIT statusChanged(tr("Setting up the conference."));
 
     QString payload = QStringLiteral("<conference xmlns='%1' room='%2' machine-uid='%3'")
                           .arg(QLatin1String(FocusNamespace), XmppClient::escape(m_address.roomJid()),
@@ -147,7 +269,7 @@ void JitsiConference::handleConferenceReply(const QDomElement &reply)
     if (reply.attribute(QStringLiteral("type")) == QLatin1String("error")) {
         const QDomElement error = reply.firstChildElement(QStringLiteral("error"));
         Q_EMIT errorOccurred(
-            QStringLiteral("The focus refused the conference: %1").arg(error.firstChildElement().tagName()));
+            tr("The conference could not be set up. The server said: %1").arg(error.firstChildElement().tagName()));
         return;
     }
 
@@ -167,7 +289,7 @@ void JitsiConference::handleConferenceReply(const QDomElement &reply)
         // The focus is still allocating a bridge. It tells us to come back later.
         const int delay = qMin(1 << m_conferenceAttempts, MaxConferenceBackoffSeconds);
         ++m_conferenceAttempts;
-        Q_EMIT statusChanged(QStringLiteral("Conference is not ready, retrying in %1 seconds").arg(delay));
+        Q_EMIT statusChanged(tr("The conference is still starting up. Trying again in %1 seconds.").arg(delay));
         QTimer::singleShot(delay * 1000, this, &JitsiConference::requestConference);
         return;
     }
@@ -175,34 +297,49 @@ void JitsiConference::handleConferenceReply(const QDomElement &reply)
     joinRoom();
 }
 
-void JitsiConference::joinRoom()
+QString JitsiConference::presenceStanza() const
 {
-    Q_EMIT statusChanged(QStringLiteral("Joining %1").arg(m_address.roomJid()));
+    const QLatin1String audioMuted(m_audioMuted ? "true" : "false");
+    const QLatin1String videoMuted(m_videoMuted ? "true" : "false");
 
     // Source names are how current Jitsi identifies streams. The audio source is
     // always <endpoint>-a0 and the camera is <endpoint>-v0.
-    const QString sourceInfo = QStringLiteral("{\"%1-a0\":{\"muted\":false},"
-                                              "\"%1-v0\":{\"muted\":false,\"videoType\":\"camera\"}}")
-                                   .arg(m_endpointId);
+    const QString sourceInfo = QStringLiteral("{\"%1-a0\":{\"muted\":%2},"
+                                              "\"%1-v0\":{\"muted\":%3,\"videoType\":\"camera\"}}")
+                                   .arg(m_endpointId, audioMuted, videoMuted);
 
-    const QString presence
-        = QStringLiteral("<presence xmlns='jabber:client' to='%1/%2'>"
-                         "<x xmlns='%3'/>"
-                         "<c xmlns='%4' hash='sha-1' node='%5' ver='%6'/>"
-                         "<nick xmlns='http://jabber.org/protocol/nick'>%7</nick>"
-                         "<stats-id>Kitsi</stats-id>"
-                         "<jitsi_participant_codecType>vp8</jitsi_participant_codecType>"
-                         "<jitsi_participant_codecList>vp8,vp9</jitsi_participant_codecList>"
-                         "<audiomuted>false</audiomuted>"
-                         "<videomuted>false</videomuted>"
-                         "<SourceInfo>%8</SourceInfo>"
-                         "</presence>")
-              .arg(XmppClient::escape(m_address.roomJid()), XmppClient::escape(m_endpointId),
-                  QLatin1String(MucNamespace), QLatin1String(CapsNamespace), XmppClient::escape(XmppClient::capsNode()),
-                  XmppClient::escape(XmppClient::capsHash()), XmppClient::escape(m_nickname),
-                  XmppClient::escape(sourceInfo));
+    // Jitsi calls these commands, but on the wire they are simply presence
+    // children, and the web client reads them straight back out of it.
+    QString identity;
+    if (!m_email.isEmpty()) {
+        identity += QStringLiteral("<email>%1</email>").arg(XmppClient::escape(m_email));
+    }
+    if (!m_avatarUrl.isEmpty()) {
+        identity += QStringLiteral("<avatar-url>%1</avatar-url>").arg(XmppClient::escape(m_avatarUrl));
+    }
 
-    m_client->sendFrame(presence);
+    return QStringLiteral("<presence xmlns='jabber:client' to='%1/%2'>"
+                          "<x xmlns='%3'/>"
+                          "<c xmlns='%4' hash='sha-1' node='%5' ver='%6'/>"
+                          "<nick xmlns='http://jabber.org/protocol/nick'>%7</nick>"
+                          "<stats-id>Kitsi</stats-id>"
+                          "<jitsi_participant_codecType>vp8</jitsi_participant_codecType>"
+                          "<jitsi_participant_codecList>vp8,vp9</jitsi_participant_codecList>"
+                          "<audiomuted>%8</audiomuted>"
+                          "<videomuted>%9</videomuted>"
+                          "<SourceInfo>%10</SourceInfo>"
+                          "%11"
+                          "</presence>")
+        .arg(XmppClient::escape(m_address.roomJid()), XmppClient::escape(m_endpointId), QLatin1String(MucNamespace),
+            QLatin1String(CapsNamespace), XmppClient::escape(XmppClient::capsNode()),
+            XmppClient::escape(XmppClient::capsHash()), XmppClient::escape(m_nickname), audioMuted, videoMuted,
+            XmppClient::escape(sourceInfo), identity);
+}
+
+void JitsiConference::joinRoom()
+{
+    Q_EMIT statusChanged(tr("Joining the room."));
+    m_client->sendFrame(presenceStanza());
 }
 
 void JitsiConference::onElement(const QDomElement &element)
@@ -211,38 +348,7 @@ void JitsiConference::onElement(const QDomElement &element)
     const QString from = element.attribute(QStringLiteral("from"));
 
     if (tag == QLatin1String("presence")) {
-        const QString roomPrefix = m_address.roomJid() + QLatin1Char('/');
-        if (!from.startsWith(roomPrefix)) {
-            return;
-        }
-
-        const QString occupant = from.mid(roomPrefix.length());
-        const QString type = element.attribute(QStringLiteral("type"));
-
-        if (type == QLatin1String("unavailable")) {
-            m_nicknames.remove(from);
-            Q_EMIT participantLeft(from);
-            return;
-        }
-
-        if (type == QLatin1String("error")) {
-            const QDomElement error = element.firstChildElement(QStringLiteral("error"));
-            Q_EMIT errorOccurred(
-                QStringLiteral("The room refused the join: %1").arg(error.firstChildElement().tagName()));
-            return;
-        }
-
-        if (occupant == m_endpointId) {
-            if (!m_inRoom) {
-                m_inRoom = true;
-                Q_EMIT joined(from);
-            }
-            return;
-        }
-
-        const QString nick = element.firstChildElement(QStringLiteral("nick")).text();
-        m_nicknames.insert(from, nick.isEmpty() ? occupant : nick);
-        Q_EMIT participantJoined(nick.isEmpty() ? occupant : nick, from);
+        handlePresence(element, from);
         return;
     }
 
@@ -273,25 +379,148 @@ void JitsiConference::onElement(const QDomElement &element)
         return;
     }
 
-    if (tag == QLatin1String("iq")) {
-        const QDomElement jingle = element.firstChildElement(QStringLiteral("jingle"));
-        if (jingle.isNull() || jingle.namespaceURI() != QLatin1String(JingleNamespace)) {
-            return;
+    if (tag != QLatin1String("iq")) {
+        return;
+    }
+
+    if (handleMuteRequest(element, from)) {
+        return;
+    }
+
+    const QDomElement jingle = element.firstChildElement(QStringLiteral("jingle"));
+    if (jingle.isNull() || jingle.namespaceURI() != QLatin1String(JingleNamespace)) {
+        return;
+    }
+
+    // Only the focus is allowed to offer us a session.
+    const QString expectedFocus = m_address.roomJid() + QStringLiteral("/focus");
+    if (from != expectedFocus) {
+        qCWarning(KITSI_JITSI) << "Ignoring a Jingle stanza from" << from << "which is not the focus";
+        return;
+    }
+
+    // Acknowledge first, then let the media layer look at it.
+    m_client->sendFrame(QStringLiteral("<iq xmlns='jabber:client' type='result' id='%1' to='%2'/>")
+            .arg(XmppClient::escape(element.attribute(QStringLiteral("id"))), XmppClient::escape(from)));
+
+    const QString action = jingle.attribute(QStringLiteral("action"));
+    if (action == QLatin1String("session-initiate")) {
+        Q_EMIT sessionInitiateReceived(jingle);
+    } else if (action == QLatin1String("transport-info")) {
+        Q_EMIT transportInfoReceived(jingle);
+    } else if (action == QLatin1String("source-add")) {
+        Q_EMIT sourcesChanged(jingle, true);
+    } else if (action == QLatin1String("source-remove")) {
+        Q_EMIT sourcesChanged(jingle, false);
+    }
+}
+
+void JitsiConference::handlePresence(const QDomElement &element, const QString &from)
+{
+    const QString roomPrefix = m_address.roomJid() + QLatin1Char('/');
+    if (!from.startsWith(roomPrefix)) {
+        return;
+    }
+
+    const QString occupant = from.mid(roomPrefix.length());
+    const QString type = element.attribute(QStringLiteral("type"));
+
+    if (type == QLatin1String("unavailable")) {
+        // The name is kept. They are gone from the room, but their messages are
+        // still in the chat and should still be signed.
+        m_moderators.remove(from);
+        Q_EMIT participantLeft(from);
+        return;
+    }
+
+    if (type == QLatin1String("error")) {
+        const QDomElement error = element.firstChildElement(QStringLiteral("error"));
+        Q_EMIT errorOccurred(
+            tr("The room would not let you in. The server said: %1").arg(error.firstChildElement().tagName()));
+        return;
+    }
+
+    // The room reports everyone's role in the muc#user payload, including ours, and
+    // it can change at any time as people arrive and leave.
+    bool moderator = false;
+    for (QDomElement x = element.firstChildElement(QStringLiteral("x")); !x.isNull();
+        x = x.nextSiblingElement(QStringLiteral("x"))) {
+        if (x.namespaceURI() != QLatin1String(MucUserNamespace)) {
+            continue;
         }
-
-        // Only the focus is allowed to offer us a session.
-        const QString expectedFocus = m_address.roomJid() + QStringLiteral("/focus");
-        if (from != expectedFocus) {
-            qCWarning(KITSI_JITSI) << "Ignoring a Jingle stanza from" << from << "which is not the focus";
-            return;
-        }
-
-        // Acknowledge first, then let the media layer look at it.
-        m_client->sendFrame(QStringLiteral("<iq xmlns='jabber:client' type='result' id='%1' to='%2'/>")
-                .arg(XmppClient::escape(element.attribute(QStringLiteral("id"))), XmppClient::escape(from)));
-
-        if (jingle.attribute(QStringLiteral("action")) == QLatin1String("session-initiate")) {
-            Q_EMIT sessionInitiateReceived(jingle);
+        const QDomElement item = x.firstChildElement(QStringLiteral("item"));
+        if (!item.isNull()) {
+            moderator = item.attribute(QStringLiteral("role")) == QLatin1String("moderator");
         }
     }
+
+    if (occupant == m_endpointId) {
+        if (m_isModerator != moderator) {
+            m_isModerator = moderator;
+            Q_EMIT moderatorChanged(m_isModerator);
+        }
+        if (!m_inRoom) {
+            m_inRoom = true;
+            Q_EMIT joined(from);
+        }
+        return;
+    }
+
+    // The focus is the conference's own machinery. It occupies the room like a
+    // participant, but nobody thinks of it as one and Jitsi's own client hides it.
+    if (occupant == QLatin1String("focus")) {
+        return;
+    }
+
+    const QString nick = element.firstChildElement(QStringLiteral("nick")).text();
+    const QString label = nick.isEmpty() ? occupant : nick;
+    const bool known = m_nicknames.contains(from);
+    m_nicknames.insert(from, label);
+
+    if (!known) {
+        Q_EMIT participantJoined(label, from);
+    }
+
+    if (m_moderators.value(from, false) != moderator) {
+        m_moderators.insert(from, moderator);
+        Q_EMIT participantRoleChanged(from, moderator);
+    }
+
+    const QString email = element.firstChildElement(QStringLiteral("email")).text().trimmed();
+    const QString avatarUrl = element.firstChildElement(QStringLiteral("avatar-url")).text().trimmed();
+    if (!email.isEmpty() || !avatarUrl.isEmpty()) {
+        Q_EMIT participantIdentityChanged(from, email, avatarUrl);
+    }
+}
+
+bool JitsiConference::handleMuteRequest(const QDomElement &iq, const QString &from)
+{
+    const QDomElement audio = iq.firstChildElement(QStringLiteral("mute"));
+    const QDomElement video = iq.firstChildElement(QStringLiteral("videomute"));
+
+    const bool isAudio = !audio.isNull() && audio.namespaceURI() == QLatin1String(AudioMuteNamespace);
+    const bool isVideo = !video.isNull() && video.namespaceURI() == QLatin1String(VideoMuteNamespace);
+    if (!isAudio && !isVideo) {
+        return false;
+    }
+
+    // A moderator asks the focus and the focus asks us, so this is the only sender
+    // whose word counts. Taken from anyone in the room, it would let any occupant
+    // switch off anyone else's microphone.
+    if (from != m_address.roomJid() + QStringLiteral("/focus")) {
+        qCWarning(KITSI_JITSI) << "Ignoring a mute request from" << from << "which is not the focus";
+        return true;
+    }
+
+    m_client->sendFrame(QStringLiteral("<iq xmlns='jabber:client' type='result' id='%1' to='%2'/>")
+            .arg(XmppClient::escape(iq.attribute(QStringLiteral("id"))), XmppClient::escape(from)));
+
+    const QDomElement request = isAudio ? audio : video;
+    const bool muted = request.text().trimmed() == QLatin1String("true");
+
+    // Only a mute has to be obeyed. A moderator can ask us to unmute, but that is an
+    // invitation to speak rather than permission to switch someone's microphone on
+    // for them, so it is passed up and the user decides.
+    Q_EMIT muteRequested(isAudio, muted);
+    return true;
 }
