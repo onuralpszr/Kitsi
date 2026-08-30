@@ -32,6 +32,8 @@ constexpr int VideoBitrate = 700000;
  */
 constexpr int EncodedWidth = 640;
 constexpr int EncodedHeight = 360;
+/** How many pictures a second go out, whatever the source produces. */
+constexpr int SendFramerate = 30;
 
 /** How far apart keyframes may be, in frames. Roughly three seconds at 30 fps. */
 constexpr int KeyframeDistance = 90;
@@ -308,6 +310,7 @@ bool MediaSession::buildVideoSendBranch(
     // A camera that drops frames still has to look like a steady stream to the
     // encoder, or the receiver's playout clock drifts.
     GstElement *rate = gst_element_factory_make("videorate", nullptr);
+    GstElement *paced = gst_element_factory_make("capsfilter", nullptr);
     GstElement *tee = gst_element_factory_make("tee", nullptr);
     GstElement *sendQueue = gst_element_factory_make("queue", nullptr);
     GstElement *scale = gst_element_factory_make("videoscale", nullptr);
@@ -317,12 +320,13 @@ bool MediaSession::buildVideoSendBranch(
     GstElement *payloader = gst_element_factory_make("rtpvp8pay", nullptr);
     GstElement *caps = gst_element_factory_make("capsfilter", nullptr);
 
-    if (!queue || !convert || !rate || !tee || !sendQueue || !scale || !scaled || !valve || !encoder || !payloader
-        || !caps) {
+    if (!queue || !convert || !rate || !paced || !tee || !sendQueue || !scale || !scaled || !valve || !encoder
+        || !payloader || !caps) {
         qCWarning(KITSI_MEDIA) << "A video element needed to send is missing";
         discard(queue);
         discard(convert);
         discard(rate);
+        discard(paced);
         discard(tee);
         discard(sendQueue);
         discard(scale);
@@ -347,6 +351,18 @@ bool MediaSession::buildVideoSendBranch(
     // quickly and every one of them has to be waited through.
     g_object_set(
         queue, "leaky", 2, "max-size-buffers", 3, "max-size-bytes", 0, "max-size-time", G_GUINT64_CONSTANT(0), nullptr);
+
+    // The rate to send at, said out loud.
+    //
+    // A camera says how often it produces a picture; a desktop does not, because it
+    // produces one only when something changes. Left to work it out for itself, the
+    // pacing element holds each picture back until the one after it arrives, to see
+    // how long the first should be shown for. On a camera that wait is the next
+    // frame and nobody notices. On a screen it is however long until the next thing
+    // moves, so what is being shared always arrives one movement late.
+    GstCaps *pacedCaps = gst_caps_new_simple("video/x-raw", "framerate", GST_TYPE_FRACTION, SendFramerate, 1, nullptr);
+    g_object_set(paced, "caps", pacedCaps, nullptr);
+    gst_caps_unref(pacedCaps);
 
     GstCaps *scaledCaps = gst_caps_new_simple(
         "video/x-raw", "width", G_TYPE_INT, EncodedWidth, "height", G_TYPE_INT, EncodedHeight, nullptr);
@@ -387,10 +403,10 @@ bool MediaSession::buildVideoSendBranch(
     g_object_set(caps, "caps", rtpCaps, nullptr);
     gst_caps_unref(rtpCaps);
 
-    gst_bin_add_many(GST_BIN(m_pipeline), videoSource, queue, convert, rate, tee, sendQueue, valve, encoder, payloader,
-        caps, nullptr);
+    gst_bin_add_many(GST_BIN(m_pipeline), videoSource, queue, convert, rate, paced, tee, sendQueue, valve, encoder,
+        payloader, caps, nullptr);
 
-    if (!gst_element_link_many(videoSource, queue, convert, rate, tee, nullptr)
+    if (!gst_element_link_many(videoSource, queue, convert, rate, paced, tee, nullptr)
         || !gst_element_link_many(tee, sendQueue, valve, encoder, payloader, caps, nullptr)) {
         qCWarning(KITSI_MEDIA) << "Could not link the outgoing video branch";
         return false;
