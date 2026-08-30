@@ -169,6 +169,37 @@ private Q_SLOTS:
     }
 
     /*
+     * A camera another program is already using must cost this person their own
+     * picture and nothing else. It used to cost them the whole call: the pipeline
+     * failed to start, and with it went everybody else's camera and the sound too.
+     */
+    void aCameraSomethingElseIsUsingDoesNotCostTheCall()
+    {
+        const JingleSdp::Offer offer = capturedOffer();
+        QVERIFY(offer.isValid());
+
+        MediaSession::LocalStreams streams = capturedStreams(offer);
+        gst_object_unref(streams.videoSource);
+
+        // Stands in for a camera that is already taken: the element builds and links
+        // like any other, and only refuses when it is asked to start.
+        streams.videoSource = gst_element_factory_make("filesrc", nullptr);
+        QVERIFY(streams.videoSource);
+        g_object_set(streams.videoSource, "location", "/nonexistent/camera", nullptr);
+
+        MediaSession session;
+        QSignalSpy answers(&session, &MediaSession::answerReady);
+        QSignalSpy refusals(&session, &MediaSession::startFailed);
+        QSignalSpy cameraFailures(&session, &MediaSession::cameraFailed);
+
+        session.start(offer.sdp, streams);
+
+        QVERIFY2(answers.wait(15000), "the call did not go ahead without the camera");
+        QCOMPARE(refusals.count(), 0);
+        QCOMPARE(cameraFailures.count(), 1);
+    }
+
+    /*
      * A tile joins a call that is already running, and the camera behind it may be
      * muted or simply slow to send its first frame. A sink waiting for that picture
      * must not hold the call still: this is the freeze where the sound carried on

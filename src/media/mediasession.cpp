@@ -501,9 +501,20 @@ void MediaSession::start(const QString &remoteOfferSdp, const MediaSession::Loca
 
         // A camera another program is already using is the ordinary case here, and
         // it is no reason to refuse the call: the person can still be heard, can
-        // still see everybody, and can turn their camera on once it is free. Reading
-        // the bus above has already put our camera down and taken it out of the
-        // pipeline's reckoning, so asking a second time is asking without it.
+        // still see everybody, and can turn their camera on once it is free.
+        //
+        // It has to be taken out rather than merely stopped. A state change that
+        // fails leaves the pipeline half way through one, and simply asking again
+        // carries the same broken account forward: the whole thing sits in paused
+        // for good, which costs this person every other camera in the room as well
+        // as their own. Nothing has been negotiated at this point, so putting it all
+        // the way down and building up again without the camera costs nothing.
+        if (m_cameraStopped && m_videoSource) {
+            gst_element_set_state(m_pipeline, GST_STATE_NULL);
+            gst_bin_remove(GST_BIN(m_pipeline), m_videoSource);
+            m_videoSource = nullptr;
+        }
+
         if (!m_cameraStopped || gst_element_set_state(m_pipeline, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
             Q_EMIT startFailed(tr("The call could not be started."));
             stop();
