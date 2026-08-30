@@ -202,6 +202,8 @@ private:
     bool m_echoProbeReady = false;
     bool m_audioMuted = false;
     bool m_videoMuted = false;
+    /** What we will accept for video, applied once the transceivers know their kind. */
+    QList<QPair<QString, int>> m_receivableVideoCodecs;
     quint32 m_audioSsrc = 0;
     quint32 m_videoSsrc = 0;
     QTimer *m_busTimer = nullptr;

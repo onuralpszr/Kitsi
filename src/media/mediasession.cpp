@@ -291,6 +291,11 @@ void MediaSession::offerEveryVideoCodec(const QList<QPair<QString, int>> &codecs
 bool MediaSession::buildVideoSendBranch(
     GstElement *videoSource, int vp8PayloadType, const QList<QPair<QString, int>> &receivable)
 {
+    // Applied later: a transceiver does not know whether it carries audio or video
+    // until the remote description has been read, so there is nothing to match on
+    // yet. Kept here until then.
+    m_receivableVideoCodecs = receivable;
+
     gst_bin_add(GST_BIN(m_pipeline), videoSource);
 
     GstElement *queue = gst_element_factory_make("queue", nullptr);
@@ -376,8 +381,6 @@ bool MediaSession::buildVideoSendBranch(
         qCWarning(KITSI_MEDIA) << "Could not attach outgoing video to webrtcbin, code" << result;
         return false;
     }
-
-    offerEveryVideoCodec(receivable);
 
     m_videoValve = valve;
     m_videoEncoder = encoder;
@@ -514,6 +517,12 @@ void MediaSession::start(const QString &remoteOfferSdp, const MediaSession::Loca
         [](GstPromise *promise, gpointer data) {
             auto *self = static_cast<MediaSession *>(data);
             gst_promise_unref(promise);
+
+            // The transceivers know what they are now, which is what makes it
+            // possible to say which video codecs we will accept. It has to happen
+            // before the answer is composed, because the answer is where that is
+            // written down.
+            self->offerEveryVideoCodec(self->m_receivableVideoCodecs);
 
             GstPromise *answerPromise = gst_promise_new_with_change_func(
                 [](GstPromise *inner, gpointer innerData) {
