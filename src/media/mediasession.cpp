@@ -608,16 +608,15 @@ void MediaSession::updateRemoteDescription(const QString &remoteOfferSdp)
         return;
     }
 
-    // The pads feeding the current tiles are about to be replaced, so the tiles go
-    // now. Left in place they would sit on pads nothing feeds any more, which is a
-    // screen full of frozen pictures and no way back.
-    const QList<int> going = m_remoteVideos.keys();
-    dropRemoteVideos();
-    for (const int id : going) {
-        QMetaObject::invokeMethod(this, [this, id]() { Q_EMIT remoteVideoRemoved(id); }, Qt::QueuedConnection);
-    }
-
-    qCDebug(KITSI_MEDIA) << "Applying an updated offer, dropping" << going.size() << "cameras to be rebuilt";
+    // The cameras already playing are left exactly as they are. An updated offer
+    // adds the streams that have appeared and leaves the rest alone, so their pads
+    // go on carrying pictures throughout.
+    //
+    // Taking them down here instead is what breaks a call when somebody joins.
+    // Every stream shares one transport, and a pad still receiving with nothing
+    // linked below it stops that transport for everyone: the picture, the sound and
+    // our own camera all go at once, and only rejoining brings them back.
+    qCDebug(KITSI_MEDIA) << "Applying an updated offer, keeping" << m_remoteVideos.size() << "cameras playing";
 
     GstWebRTCSessionDescription *description = gst_webrtc_session_description_new(GST_WEBRTC_SDP_TYPE_OFFER, offer);
     GstPromise *applied = gst_promise_new_with_change_func(
