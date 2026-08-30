@@ -456,8 +456,25 @@ void MediaSession::start(const QString &remoteOfferSdp, const MediaSession::Loca
         return;
     }
 
-    if (streams.videoSource
-        && !buildVideoSendBranch(streams.videoSource, streams.vp8PayloadType, streams.receivableVideoCodecs)) {
+    // Asked for on its own, before it is part of anything. A camera another program
+    // is already using refuses here, where refusing is free: nothing is linked to it
+    // and the call has not been built yet, so it is simply left out and everything
+    // that follows is put together without it. Finding out later instead means a
+    // pipeline that failed half way through starting, and recovering from that is
+    // what has repeatedly cost this person every other camera in the room.
+    GstElement *camera = streams.videoSource;
+    if (camera && gst_element_set_state(camera, GST_STATE_PAUSED) == GST_STATE_CHANGE_FAILURE) {
+        qCWarning(KITSI_MEDIA) << "The camera will not open, so the call is going ahead without it";
+        gst_element_set_state(camera, GST_STATE_NULL);
+        discard(camera);
+        camera = nullptr;
+        m_cameraStopped = true;
+        QMetaObject::invokeMethod(
+            this, [this]() { Q_EMIT cameraFailed(tr("The camera is being used by another program.")); },
+            Qt::QueuedConnection);
+    }
+
+    if (camera && !buildVideoSendBranch(camera, streams.vp8PayloadType, streams.receivableVideoCodecs)) {
         qCWarning(KITSI_MEDIA) << "Cannot start the call:" << "the camera branch could not be built";
         Q_EMIT startFailed(tr("The camera could not be connected to the call."));
         stop();
@@ -510,7 +527,10 @@ void MediaSession::start(const QString &remoteOfferSdp, const MediaSession::Loca
         // as their own. Nothing has been negotiated at this point, so putting it all
         // the way down and building up again without the camera costs nothing.
         if (m_cameraStopped && m_videoSource) {
-            gst_element_set_state(m_pipeline, GST_STATE_NULL);
+            // Only the camera is taken out. Putting the whole pipeline down and
+            // building it again looks tidier and is worse: it gathers its network
+            // candidates afresh, and the call then never connects at all, which
+            // costs every camera in the room rather than only ours.
             gst_bin_remove(GST_BIN(m_pipeline), m_videoSource);
             m_videoSource = nullptr;
         }
