@@ -205,6 +205,15 @@ private:
         /** The decoder that produced this stream, kept so it can be taken away. */
         GstElement *decoder = nullptr;
         GstElement *parking = nullptr;
+        /**
+         * Splits the decoded stream so the screen is never the only thing reading it.
+         *
+         * It is set to carry on when a branch cannot take data, which is what keeps a
+         * sink that fails to start from stopping the call for everybody.
+         */
+        GstElement *tee = nullptr;
+        /** The tee pad the screen is drawn from, handed back when it goes. */
+        GstPad *displayPad = nullptr;
         /** Everything that draws this stream, in one bin so it leaves in one piece. */
         GstElement *display = nullptr;
         GstElement *sink = nullptr;

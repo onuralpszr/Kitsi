@@ -833,33 +833,34 @@ void MediaSession::attachRemoteVideoSink(int id)
         return;
     }
 
+    if (!it->tee) {
+        qCWarning(KITSI_MEDIA) << "Remote camera" << id << "has nothing to draw from";
+        discard(display);
+        return;
+    }
+
     gst_bin_add(GST_BIN(m_pipeline), display);
     gst_element_sync_state_with_parent(display);
 
-    GstPad *displayPad = gst_element_get_static_pad(display, "sink");
-    if (!displayPad) {
-        return;
+    GstPad *displaySink = gst_element_get_static_pad(display, "sink");
+    GstPad *teeSrc = gst_element_request_pad_simple(it->tee, "src_%u");
+    const GstPadLinkReturn linked = displaySink && teeSrc ? gst_pad_link(teeSrc, displaySink) : GST_PAD_LINK_REFUSED;
+    if (displaySink) {
+        gst_object_unref(displaySink);
     }
-
-    // The stream is running into the parking sink, so it has to be moved rather
-    // than simply connected.
-    if (it->parking) {
-        if (GstPad *peer = gst_pad_get_peer(it->pad)) {
-            gst_pad_unlink(it->pad, peer);
-            gst_object_unref(peer);
-        }
-        gst_element_set_state(it->parking, GST_STATE_NULL);
-        gst_bin_remove(GST_BIN(m_pipeline), it->parking);
-        it->parking = nullptr;
-    }
-
-    const GstPadLinkReturn linked = gst_pad_link(it->pad, displayPad);
-    gst_object_unref(displayPad);
 
     if (linked != GST_PAD_LINK_OK) {
         qCWarning(KITSI_MEDIA) << "Could not show remote camera" << id << "code" << linked;
+        if (teeSrc) {
+            gst_element_release_request_pad(it->tee, teeSrc);
+            gst_object_unref(teeSrc);
+        }
+        gst_element_set_state(display, GST_STATE_NULL);
+        gst_bin_remove(GST_BIN(m_pipeline), display);
         return;
     }
+
+    it->displayPad = teeSrc;
 
     it->display = display;
     it->attached = true;
@@ -879,12 +880,18 @@ void MediaSession::removeRemoteVideo(quint32 ssrc)
         // Everything this stream brought with it goes now. Left behind, each
         // departed participant keeps a decoder and its threads running for the rest
         // of the call, and enough of them will bring the call down.
+        if (it->displayPad) {
+            gst_element_release_request_pad(it->tee, it->displayPad);
+            gst_object_unref(it->displayPad);
+            it->displayPad = nullptr;
+        }
+
         if (GstPad *peer = gst_pad_get_peer(it->pad)) {
             gst_pad_unlink(it->pad, peer);
             gst_object_unref(peer);
         }
 
-        for (GstElement *element : { it->display, it->parking, it->decoder }) {
+        for (GstElement *element : { it->display, it->parking, it->tee, it->decoder }) {
             if (!element) {
                 continue;
             }
@@ -911,22 +918,48 @@ void MediaSession::attachDecodedStream(GstPad *pad, quint32 ssrc)
     video.ssrc = ssrc;
     video.decoder = gst_pad_get_parent_element(pad);
 
-    // Until there is a tile to draw into, the frames are consumed and dropped.
+    // Something must read this stream at every moment of its life. Every remote
+    // stream shares one transport, and one that stops being consumed pushes back
+    // through its jitter buffer and stalls the whole call within a fraction of a
+    // second: not one camera lost, but everybody's picture and sound at once.
     //
-    // Holding the pad instead, which is the obvious thing to do, is fatal: every
-    // remote stream shares one transport, and a pad that stops accepting data pushes
-    // back through its jitter buffer into that shared transport and stalls the whole
-    // call within a fraction of a second. Losing a few frames of one camera is the
-    // cheaper mistake by far.
+    // So the stream is split, and a sink that throws frames away is kept on one
+    // branch for as long as the stream exists. The screen is only ever the second
+    // branch. A tile that cannot start, or one taken away when somebody leaves,
+    // then costs exactly that one picture, because the stream is still being read
+    // either way. The tee is told to carry on when a branch will not take data,
+    // which is what stops a failure there from ever reaching the transport.
+    video.tee = gst_element_factory_make("tee", nullptr);
     video.parking = gst_element_factory_make("fakesink", nullptr);
-    if (video.parking) {
+    if (video.tee && video.parking) {
+        g_object_set(video.tee, "allow-not-linked", TRUE, nullptr);
         g_object_set(video.parking, "sync", FALSE, "async", FALSE, nullptr);
-        gst_bin_add(GST_BIN(m_pipeline), video.parking);
+
+        gst_bin_add_many(GST_BIN(m_pipeline), video.tee, video.parking, nullptr);
+        gst_element_sync_state_with_parent(video.tee);
         gst_element_sync_state_with_parent(video.parking);
 
+        GstPad *teeSink = gst_element_get_static_pad(video.tee, "sink");
+        gst_pad_link(pad, teeSink);
+        gst_object_unref(teeSink);
+
+        GstPad *teeSrc = gst_element_request_pad_simple(video.tee, "src_%u");
         GstPad *parkingPad = gst_element_get_static_pad(video.parking, "sink");
-        gst_pad_link(pad, parkingPad);
-        gst_object_unref(parkingPad);
+        if (teeSrc && parkingPad) {
+            gst_pad_link(teeSrc, parkingPad);
+        }
+        if (teeSrc) {
+            gst_object_unref(teeSrc);
+        }
+        if (parkingPad) {
+            gst_object_unref(parkingPad);
+        }
+    } else {
+        qCWarning(KITSI_MEDIA) << "Could not build the chain that reads an incoming camera";
+        discard(video.tee);
+        discard(video.parking);
+        video.tee = nullptr;
+        video.parking = nullptr;
     }
 
     const int id = m_nextRemoteVideoId++;
@@ -956,12 +989,18 @@ void MediaSession::dropRemoteVideos()
 {
     for (auto it = m_remoteVideos.begin(); it != m_remoteVideos.end(); ++it) {
         if (m_pipeline) {
+            if (it->displayPad) {
+                gst_element_release_request_pad(it->tee, it->displayPad);
+                gst_object_unref(it->displayPad);
+                it->displayPad = nullptr;
+            }
+
             if (GstPad *peer = gst_pad_get_peer(it->pad)) {
                 gst_pad_unlink(it->pad, peer);
                 gst_object_unref(peer);
             }
 
-            for (GstElement *element : { it->display, it->parking, it->decoder }) {
+            for (GstElement *element : { it->display, it->parking, it->tee, it->decoder }) {
                 if (!element || GST_OBJECT_PARENT(element) != GST_OBJECT(m_pipeline)) {
                     continue;
                 }
