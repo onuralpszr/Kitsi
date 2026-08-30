@@ -469,7 +469,21 @@ Kirigami.Page {
                     topMargin: Kirigami.Units.smallSpacing
                     bottomMargin: Kirigami.Units.smallSpacing
                     boundsBehavior: Flickable.StopAtBounds
-                    onCountChanged: positionViewAtEnd()
+
+                    // Sits at the newest message, and keeps sitting there, unless
+                    // the reader has scrolled back to look at something earlier.
+                    //
+                    // A message is counted before it is measured, so going to the
+                    // end the moment one arrives goes to where the end used to be
+                    // and stops short, leaving the newest message below the edge.
+                    // Waiting for the layout, and following the height afterwards,
+                    // is what actually keeps it at the bottom.
+                    property bool following: true
+
+                    onCountChanged: if (following) Qt.callLater(chatView.positionViewAtEnd)
+                    onContentHeightChanged: if (following) Qt.callLater(chatView.positionViewAtEnd)
+                    onHeightChanged: if (following) Qt.callLater(chatView.positionViewAtEnd)
+                    onMovementEnded: following = atYEnd
 
                     QQC2.ScrollBar.vertical: QQC2.ScrollBar {}
 
