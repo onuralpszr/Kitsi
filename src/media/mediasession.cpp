@@ -1154,8 +1154,29 @@ void MediaSession::reportConnection()
     GstState pending = GST_STATE_VOID_PENDING;
     gst_element_get_state(m_pipeline, &state, &pending, 0);
     if (state != GST_STATE_PLAYING) {
+        // Naming the elements that have not got there is the whole diagnosis: a
+        // pipeline waits for the slowest of them, and one sink that can never
+        // produce its first picture holds every other stream still behind it.
+        QStringList waiting;
+        GstIterator *children = gst_bin_iterate_recurse(GST_BIN(m_pipeline));
+        GValue item = G_VALUE_INIT;
+        while (gst_iterator_next(children, &item) == GST_ITERATOR_OK) {
+            auto *child = GST_ELEMENT(g_value_get_object(&item));
+            GstState childState = GST_STATE_VOID_PENDING;
+            if (child && gst_element_get_state(child, &childState, nullptr, 0) != GST_STATE_CHANGE_FAILURE
+                && childState != GST_STATE_PLAYING && waiting.size() < 8) {
+                gchar *name = gst_element_get_name(child);
+                waiting.append(QStringLiteral("%1 (%2)").arg(
+                    QString::fromUtf8(name), QString::fromUtf8(gst_element_state_get_name(childState))));
+                g_free(name);
+            }
+            g_value_reset(&item);
+        }
+        g_value_unset(&item);
+        gst_iterator_free(children);
+
         qCWarning(KITSI_MEDIA) << "The call pipeline is" << gst_element_state_get_name(state) << "and heading for"
-                               << gst_element_state_get_name(pending);
+                               << gst_element_state_get_name(pending) << "- still waiting on" << waiting;
     }
 
     // webrtcbin knows which path it settled on and how much has crossed it. When a
