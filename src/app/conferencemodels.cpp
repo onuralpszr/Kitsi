@@ -26,6 +26,10 @@ QVariant ParticipantModel::data(const QModelIndex &index, int role) const
         return participant.endpointId;
     case SpeakingRole:
         return participant.speaking;
+    case ModeratorRole:
+        return participant.moderator;
+    case AvatarUrlRole:
+        return participant.avatarUrl;
     default:
         return QVariant();
     }
@@ -38,6 +42,8 @@ QHash<int, QByteArray> ParticipantModel::roleNames() const
         { JidRole, QByteArrayLiteral("jid") },
         { EndpointIdRole, QByteArrayLiteral("endpointId") },
         { SpeakingRole, QByteArrayLiteral("speaking") },
+        { ModeratorRole, QByteArrayLiteral("moderator") },
+        { AvatarUrlRole, QByteArrayLiteral("avatarUrl") },
     };
 }
 
@@ -75,6 +81,44 @@ void ParticipantModel::remove(const QString &jid)
         Q_EMIT countChanged();
         return;
     }
+}
+
+void ParticipantModel::setModerator(const QString &jid, bool moderator)
+{
+    for (int i = 0; i < m_participants.size(); ++i) {
+        if (m_participants.at(i).jid != jid) {
+            continue;
+        }
+        if (m_participants.at(i).moderator != moderator) {
+            m_participants[i].moderator = moderator;
+            Q_EMIT dataChanged(index(i), index(i), { ModeratorRole });
+        }
+        return;
+    }
+}
+
+void ParticipantModel::setAvatarUrl(const QString &jid, const QString &url)
+{
+    for (int i = 0; i < m_participants.size(); ++i) {
+        if (m_participants.at(i).jid != jid) {
+            continue;
+        }
+        if (m_participants.at(i).avatarUrl != url) {
+            m_participants[i].avatarUrl = url;
+            Q_EMIT dataChanged(index(i), index(i), { AvatarUrlRole });
+        }
+        return;
+    }
+}
+
+QString ParticipantModel::avatarUrlFor(const QString &jid) const
+{
+    for (const Participant &participant : m_participants) {
+        if (participant.jid == jid) {
+            return participant.avatarUrl;
+        }
+    }
+    return QString();
 }
 
 void ParticipantModel::setSpeaking(const QString &endpointId)
@@ -159,6 +203,85 @@ void ChatModel::clear()
     }
     beginResetModel();
     m_messages.clear();
+    endResetModel();
+    Q_EMIT countChanged();
+}
+
+RemoteVideoModel::RemoteVideoModel(QObject *parent)
+    : QAbstractListModel(parent)
+{
+}
+
+int RemoteVideoModel::rowCount(const QModelIndex &parent) const { return parent.isValid() ? 0 : m_streams.size(); }
+
+QVariant RemoteVideoModel::data(const QModelIndex &index, int role) const
+{
+    if (!index.isValid() || index.row() >= m_streams.size()) {
+        return QVariant();
+    }
+
+    const Stream &stream = m_streams.at(index.row());
+    switch (role) {
+    case StreamIdRole:
+        return stream.streamId;
+    case NameRole:
+        return stream.name;
+    case AvatarUrlRole:
+        return stream.avatarUrl;
+    default:
+        return QVariant();
+    }
+}
+
+QHash<int, QByteArray> RemoteVideoModel::roleNames() const
+{
+    return {
+        { StreamIdRole, QByteArrayLiteral("streamId") },
+        { NameRole, QByteArrayLiteral("name") },
+        { AvatarUrlRole, QByteArrayLiteral("avatarUrl") },
+    };
+}
+
+void RemoteVideoModel::add(int streamId, const QString &name, const QString &avatarUrl)
+{
+    for (const Stream &stream : m_streams) {
+        if (stream.streamId == streamId) {
+            return;
+        }
+    }
+
+    Stream stream;
+    stream.streamId = streamId;
+    stream.name = name;
+    stream.avatarUrl = avatarUrl;
+
+    beginInsertRows(QModelIndex(), m_streams.size(), m_streams.size());
+    m_streams.append(stream);
+    endInsertRows();
+    Q_EMIT countChanged();
+}
+
+void RemoteVideoModel::remove(int streamId)
+{
+    for (int i = 0; i < m_streams.size(); ++i) {
+        if (m_streams.at(i).streamId != streamId) {
+            continue;
+        }
+        beginRemoveRows(QModelIndex(), i, i);
+        m_streams.removeAt(i);
+        endRemoveRows();
+        Q_EMIT countChanged();
+        return;
+    }
+}
+
+void RemoteVideoModel::clear()
+{
+    if (m_streams.isEmpty()) {
+        return;
+    }
+    beginResetModel();
+    m_streams.clear();
     endResetModel();
     Q_EMIT countChanged();
 }

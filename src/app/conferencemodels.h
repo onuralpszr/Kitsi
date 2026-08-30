@@ -22,6 +22,8 @@ public:
         JidRole,
         EndpointIdRole,
         SpeakingRole,
+        ModeratorRole,
+        AvatarUrlRole,
     };
 
     explicit ParticipantModel(QObject *parent = nullptr);
@@ -33,6 +35,12 @@ public:
     void add(const QString &name, const QString &jid);
     void remove(const QString &jid);
     void setSpeaking(const QString &endpointId);
+    /** Records that an occupant holds, or has lost, the moderator role. */
+    void setModerator(const QString &jid, bool moderator);
+    /** Records where to find an occupant's picture, if they published one. */
+    void setAvatarUrl(const QString &jid, const QString &url);
+    /** Where to find an occupant's picture, or an empty string if they have none. */
+    QString avatarUrlFor(const QString &jid) const;
     void clear();
 
 Q_SIGNALS:
@@ -45,9 +53,57 @@ private:
         QString jid;
         QString endpointId;
         bool speaking = false;
+        bool moderator = false;
+        QString avatarUrl;
     };
 
     QList<Participant> m_participants;
+};
+
+/**
+ * The remote cameras currently being received, one row each.
+ *
+ * A real model rather than a plain list because the interface builds a video sink
+ * per row: rebuilding the lot whenever somebody turns a camera on would tear down
+ * every tile that was already working and make it fight for an OpenGL context again.
+ */
+class RemoteVideoModel : public QAbstractListModel
+{
+    Q_OBJECT
+    QML_ELEMENT
+    QML_UNCREATABLE("Obtained from ConferenceController")
+
+    Q_PROPERTY(int count READ rowCount NOTIFY countChanged)
+
+public:
+    enum Roles {
+        StreamIdRole = Qt::UserRole + 1,
+        NameRole,
+        AvatarUrlRole,
+    };
+
+    explicit RemoteVideoModel(QObject *parent = nullptr);
+
+    int rowCount(const QModelIndex &parent = QModelIndex()) const override;
+    QVariant data(const QModelIndex &index, int role) const override;
+    QHash<int, QByteArray> roleNames() const override;
+
+    void add(int streamId, const QString &name, const QString &avatarUrl);
+    void remove(int streamId);
+    void clear();
+
+Q_SIGNALS:
+    void countChanged();
+
+private:
+    struct Stream
+    {
+        int streamId = 0;
+        QString name;
+        QString avatarUrl;
+    };
+
+    QList<Stream> m_streams;
 };
 
 /** The room chat, oldest first. */
