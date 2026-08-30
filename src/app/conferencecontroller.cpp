@@ -1193,6 +1193,9 @@ void ConferenceController::stopScreenShare()
 
     m_conference->setVideoType(QStringLiteral("camera"));
     sendCameraAgain();
+
+    // Back to whatever the camera button says, now that the screen has gone.
+    applyMuteState();
 }
 
 void ConferenceController::sendSharedScreen(int fd, uint nodeId)
@@ -1226,6 +1229,10 @@ void ConferenceController::sendSharedScreen(int fd, uint nodeId)
     m_conference->setVideoType(QStringLiteral("desktop"));
 
     QMetaObject::invokeMethod(m_media, "replaceVideoSource", Qt::QueuedConnection, Q_ARG(GstElement *, wrapped));
+
+    // Said once the picture is on its way, so the room is told the stream is live
+    // at the moment it actually is.
+    applyMuteState();
 }
 
 void ConferenceController::sendCameraAgain()
@@ -1264,9 +1271,15 @@ void ConferenceController::handleCameraFailure(const QString &reason)
 
 void ConferenceController::applyMuteState()
 {
+    // A shared screen goes out on the same stream the camera would, so the camera
+    // being off must not silence it. Someone whose camera is switched off, or whose
+    // camera another program is holding, is exactly the person most likely to share
+    // a screen instead, and their picture has to reach the room.
+    const bool videoMuted = m_screenSharing ? false : !m_cameraEnabled;
+
     QMetaObject::invokeMethod(m_media, "setAudioMuted", Qt::QueuedConnection, Q_ARG(bool, !m_microphoneEnabled));
-    QMetaObject::invokeMethod(m_media, "setVideoMuted", Qt::QueuedConnection, Q_ARG(bool, !m_cameraEnabled));
-    m_conference->setMuted(!m_microphoneEnabled, !m_cameraEnabled);
+    QMetaObject::invokeMethod(m_media, "setVideoMuted", Qt::QueuedConnection, Q_ARG(bool, videoMuted));
+    m_conference->setMuted(!m_microphoneEnabled, videoMuted);
 }
 
 void ConferenceController::muteParticipant(const QString &jid, bool audio)
