@@ -1446,6 +1446,16 @@ void MediaSession::reportConnection()
                         return TRUE;
                     }
 
+                    if (type == GST_WEBRTC_STATS_OUTBOUND_RTP) {
+                        guint ssrc = 0;
+                        guint64 packets = 0;
+                        gst_structure_get_uint(entry, "ssrc", &ssrc);
+                        gst_structure_get_uint64(entry, "packets-sent", &packets);
+                        qCDebug(KITSI_MEDIA) << "Leaving:" << gst_structure_get_string(entry, "kind") << "ssrc" << ssrc
+                                             << "packets" << packets;
+                        return TRUE;
+                    }
+
                     if (type == GST_WEBRTC_STATS_CANDIDATE_PAIR) {
                         gboolean nominated = FALSE;
                         gst_structure_get_boolean(entry, "nominated", &nominated);
