@@ -464,11 +464,19 @@ void MediaSession::start(const QString &remoteOfferSdp, const MediaSession::Loca
     // what has repeatedly cost this person every other camera in the room.
     GstElement *camera = streams.videoSource;
     if (camera && gst_element_set_state(camera, GST_STATE_PAUSED) == GST_STATE_CHANGE_FAILURE) {
-        qCWarning(KITSI_MEDIA) << "The camera will not open, so the call is going ahead without it";
+        qCWarning(KITSI_MEDIA) << "The camera will not open, so the call is starting with it switched off";
         gst_element_set_state(camera, GST_STATE_NULL);
-        discard(camera);
-        camera = nullptr;
+
+        // Kept rather than thrown away, and held still. Everything around it is
+        // built as usual, so the call carries a camera of ours from the start even
+        // though no pictures go down it yet. That is what lets the camera be
+        // switched on later, the moment whatever else is using it lets go, without
+        // renegotiating the call. Locked, because otherwise starting the pipeline
+        // would try to open a device that is not free and fail the whole call.
+        gst_element_set_locked_state(camera, TRUE);
         m_cameraStopped = true;
+        m_videoMuted = true;
+
         QMetaObject::invokeMethod(
             this, [this]() { Q_EMIT cameraFailed(tr("The camera is being used by another program.")); },
             Qt::QueuedConnection);
