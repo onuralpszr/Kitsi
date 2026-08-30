@@ -246,6 +246,8 @@ private:
     QHash<int, RemoteVideo> m_remoteVideos;
     int m_nextRemoteVideoId = 1;
     bool m_localVideoAttached = false;
+    /** Whether our camera has already been put down after failing. */
+    bool m_cameraStopped = false;
     bool m_echoProbeReady = false;
     bool m_audioMuted = false;
     bool m_videoMuted = false;

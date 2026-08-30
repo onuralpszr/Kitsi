@@ -498,9 +498,19 @@ void MediaSession::start(const QString &remoteOfferSdp, const MediaSession::Loca
         // tearing the pipeline down would throw it away unread.
         qCWarning(KITSI_MEDIA) << "The call pipeline refused to start";
         drainBus();
-        Q_EMIT startFailed(tr("The call could not be started."));
-        stop();
-        return;
+
+        // A camera another program is already using is the ordinary case here, and
+        // it is no reason to refuse the call: the person can still be heard, can
+        // still see everybody, and can turn their camera on once it is free. Reading
+        // the bus above has already put our camera down and taken it out of the
+        // pipeline's reckoning, so asking a second time is asking without it.
+        if (!m_cameraStopped || gst_element_set_state(m_pipeline, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
+            Q_EMIT startFailed(tr("The call could not be started."));
+            stop();
+            return;
+        }
+
+        qCDebug(KITSI_MEDIA) << "The call is going ahead without our camera";
     }
 
     connectPendingSinks();
@@ -685,8 +695,14 @@ void MediaSession::setVideoMuted(bool muted)
     // discarding the frames would be a lie told to the person who switched it off.
     if (m_videoSource) {
         if (muted) {
+            // Locked, or the camera comes back on by itself: taking the pipeline to
+            // playing carries every element that is not locked along with it, and a
+            // camera switched off has to stay off until it is asked for again.
+            gst_element_set_locked_state(m_videoSource, TRUE);
             gst_element_set_state(m_videoSource, GST_STATE_NULL);
         } else {
+            m_cameraStopped = false;
+            gst_element_set_locked_state(m_videoSource, FALSE);
             gst_element_sync_state_with_parent(m_videoSource);
         }
     }
@@ -1203,6 +1219,14 @@ bool MediaSession::belongsToOurCamera(GstObject *object) const
 
 void MediaSession::dropOurCamera(const QString &reason)
 {
+    // One camera going wrong produces a burst of complaints, from the device and
+    // from everything downstream of it, and each of them describes the same thing
+    // that has already been dealt with.
+    if (m_cameraStopped) {
+        return;
+    }
+    m_cameraStopped = true;
+
     qCWarning(KITSI_MEDIA) << "Carrying on without our camera:" << reason;
 
     // Shut the branch rather than leave it failing, or the same error arrives again
@@ -1211,17 +1235,22 @@ void MediaSession::dropOurCamera(const QString &reason)
         g_object_set(m_videoValve, "drop", TRUE, nullptr);
     }
     if (m_videoSource) {
+        // Locked first. The pipeline is about to be asked for playing again, and
+        // that would otherwise start this camera back up, straight into the failure
+        // it just had: the device is busy, so it fails, so it is put down, so the
+        // pipeline is started again, round and round for the rest of the call.
+        gst_element_set_locked_state(m_videoSource, TRUE);
         gst_element_set_state(m_videoSource, GST_STATE_NULL);
     }
     m_videoMuted = true;
 
-    // An element that fails leaves the pipeline part way through a state change,
-    // and everything added after that waits behind it. Asking again is what gets
-    // the pictures that have nothing to do with our camera moving once more.
-    if (m_pipeline) {
-        gst_element_set_state(m_pipeline, GST_STATE_PLAYING);
-    }
-
+    // The pipeline is deliberately left alone. Asking it for playing from here is
+    // the deadlock this whole class is arranged to avoid: a state change waits for
+    // every element to agree, and the sink drawing into the interface cannot agree
+    // until Qt's own thread hands it a context, which it will not do while this
+    // thread is holding everything up waiting for exactly that. The camera is
+    // locked instead, which takes it out of the pipeline's reckoning entirely, so
+    // there is nothing left holding the others back.
     Q_EMIT cameraFailed(reason);
 }
 
