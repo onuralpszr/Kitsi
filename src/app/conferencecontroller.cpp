@@ -663,7 +663,15 @@ GstElement *ConferenceController::createVideoSink(QQuickItem *item)
         return nullptr;
     }
 
+    // A sink joins a call that is already running, and by default a sink holds up
+    // the whole pipeline until it has been given its first picture to show. A
+    // camera that is muted, or one whose first frame is still on its way, therefore
+    // stops every other stream from starting: the sound plays, because that side
+    // got going first, and every picture in the call sits still. Saying that this
+    // sink will start on its own leaves the rest of the call alone, and the tile
+    // draws as soon as something arrives for it.
     g_object_set(sink, "widget", item, nullptr);
+    MediaSession::settleLateSink(sink);
 
     // Taken to READY here, on the thread that owns the scene graph. The sink
     // borrows Qt's OpenGL context to do it, and asking for that from the media

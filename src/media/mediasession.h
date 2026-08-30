@@ -28,6 +28,18 @@ class MediaSession : public QObject
 
 public:
     /**
+     * Settles a sink that will be added to a call already in progress.
+     *
+     * A sink normally holds up the state of the whole pipeline until it has been
+     * given its first picture. That is right for a file, where nothing should start
+     * before everything can, and wrong for a call: a camera that is muted, or whose
+     * first frame is still on its way, would hold every other stream still. Such a
+     * sink is told to start on its own instead, so it draws when something arrives
+     * for it and never speaks for the rest of the call.
+     */
+    static void settleLateSink(GstElement *sink);
+
+    /**
      * What we intend to send, and under which payload numbers.
      *
      * Either source may be null to join without that kind of media. The payload

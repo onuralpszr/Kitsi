@@ -1180,6 +1180,13 @@ void MediaSession::stop()
     m_receivableVideoCodecs.clear();
 }
 
+void MediaSession::settleLateSink(GstElement *sink)
+{
+    if (sink && g_object_class_find_property(G_OBJECT_GET_CLASS(sink), "async")) {
+        g_object_set(sink, "async", FALSE, nullptr);
+    }
+}
+
 void MediaSession::reportConnection()
 {
     if (!m_webrtc || !m_pipeline) {

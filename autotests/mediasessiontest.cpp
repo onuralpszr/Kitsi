@@ -167,6 +167,67 @@ private Q_SLOTS:
         session.start(QStringLiteral("this is not sdp"), MediaSession::LocalStreams());
         QCOMPARE(failures.count(), 1);
     }
+
+    /*
+     * A tile joins a call that is already running, and the camera behind it may be
+     * muted or simply slow to send its first frame. A sink waiting for that picture
+     * must not hold the call still: this is the freeze where the sound carried on
+     * and every camera in the room stopped, so it is worth pinning down.
+     */
+    void aSinkWithNothingToShowLetsTheCallCarryOn()
+    {
+        GstElement *pipeline = gst_pipeline_new("test");
+        GstElement *source = gst_element_factory_make("audiotestsrc", nullptr);
+        GstElement *sink = gst_element_factory_make("fakesink", nullptr);
+        QVERIFY(pipeline && source && sink);
+
+        g_object_set(source, "is-live", TRUE, nullptr);
+        gst_bin_add_many(GST_BIN(pipeline), source, sink, nullptr);
+        QVERIFY(gst_element_link(source, sink));
+        QCOMPARE(gst_element_set_state(pipeline, GST_STATE_PLAYING), GST_STATE_CHANGE_ASYNC);
+        QCOMPARE(gst_element_get_state(pipeline, nullptr, nullptr, 5 * GST_SECOND), GST_STATE_CHANGE_SUCCESS);
+
+        // A tile for a camera that is not sending: nothing will ever reach it.
+        GstElement *late = gst_element_factory_make("fakesink", nullptr);
+        QVERIFY(late);
+        MediaSession::settleLateSink(late);
+        gst_bin_add(GST_BIN(pipeline), late);
+        QVERIFY(gst_element_sync_state_with_parent(late));
+
+        GstState state = GST_STATE_VOID_PENDING;
+        QCOMPARE(gst_element_get_state(pipeline, &state, nullptr, GST_SECOND), GST_STATE_CHANGE_SUCCESS);
+        QCOMPARE(state, GST_STATE_PLAYING);
+
+        gst_element_set_state(pipeline, GST_STATE_NULL);
+        gst_object_unref(pipeline);
+    }
+
+    /* The same sink left as it comes holds the whole pipeline, which is the bug. */
+    void aSinkLeftAsItComesHoldsTheCall()
+    {
+        GstElement *pipeline = gst_pipeline_new("test");
+        GstElement *source = gst_element_factory_make("audiotestsrc", nullptr);
+        GstElement *sink = gst_element_factory_make("fakesink", nullptr);
+        QVERIFY(pipeline && source && sink);
+
+        g_object_set(source, "is-live", TRUE, nullptr);
+        gst_bin_add_many(GST_BIN(pipeline), source, sink, nullptr);
+        QVERIFY(gst_element_link(source, sink));
+        gst_element_set_state(pipeline, GST_STATE_PLAYING);
+        QCOMPARE(gst_element_get_state(pipeline, nullptr, nullptr, 5 * GST_SECOND), GST_STATE_CHANGE_SUCCESS);
+
+        GstElement *late = gst_element_factory_make("fakesink", nullptr);
+        QVERIFY(late);
+        gst_bin_add(GST_BIN(pipeline), late);
+        gst_element_sync_state_with_parent(late);
+
+        GstState state = GST_STATE_VOID_PENDING;
+        QCOMPARE(gst_element_get_state(pipeline, &state, nullptr, GST_SECOND), GST_STATE_CHANGE_ASYNC);
+        QCOMPARE(state, GST_STATE_PAUSED);
+
+        gst_element_set_state(pipeline, GST_STATE_NULL);
+        gst_object_unref(pipeline);
+    }
 };
 
 QTEST_GUILESS_MAIN(MediaSessionTest)
