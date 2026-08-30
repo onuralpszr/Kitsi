@@ -41,6 +41,8 @@ target_sources(kitsicore PRIVATE
     sdp/jinglesdp.h
     portal/cameraportal.cpp
     portal/cameraportal.h
+    portal/screenportal.cpp
+    portal/screenportal.h
     media/camerasource.cpp
     media/camerasource.h
     media/mediasession.cpp

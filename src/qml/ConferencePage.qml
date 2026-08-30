@@ -294,6 +294,26 @@ Kirigami.Page {
                     }
 
                     QQC2.ToolButton {
+                        visible: page.controller.screenSharingAvailable
+                        icon.name: page.controller.screenSharing
+                            ? "media-playback-stop-symbolic"
+                            : "video-display-symbolic"
+                        display: QQC2.AbstractButton.IconOnly
+                        checkable: true
+                        checked: page.controller.screenSharing
+                        text: page.controller.screenSharing
+                            ? i18nc("@action:button", "Stop sharing your screen")
+                            : i18nc("@action:button", "Share your screen")
+                        onClicked: page.controller.screenSharing
+                            ? page.controller.stopScreenShare()
+                            : page.controller.startScreenShare()
+
+                        QQC2.ToolTip.text: text
+                        QQC2.ToolTip.visible: hovered
+                        QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+                    }
+
+                    QQC2.ToolButton {
                         icon.name: "configure"
                         display: QQC2.AbstractButton.IconOnly
                         text: i18nc("@action:button", "Settings")

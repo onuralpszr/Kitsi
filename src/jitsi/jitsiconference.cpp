@@ -203,6 +203,18 @@ void JitsiConference::setNickname(const QString &nickname)
     }
 }
 
+void JitsiConference::setVideoType(const QString &videoType)
+{
+    if (m_videoType == videoType) {
+        return;
+    }
+
+    m_videoType = videoType;
+    if (m_inRoom) {
+        m_client->sendFrame(presenceStanza());
+    }
+}
+
 void JitsiConference::setIdentity(const QString &email, const QString &avatarUrl)
 {
     if (m_email == email && m_avatarUrl == avatarUrl) {
@@ -307,8 +319,8 @@ QString JitsiConference::presenceStanza() const
     // Source names are how current Jitsi identifies streams. The audio source is
     // always <endpoint>-a0 and the camera is <endpoint>-v0.
     const QString sourceInfo = QStringLiteral("{\"%1-a0\":{\"muted\":%2},"
-                                              "\"%1-v0\":{\"muted\":%3,\"videoType\":\"camera\"}}")
-                                   .arg(m_endpointId, audioMuted, videoMuted);
+                                              "\"%1-v0\":{\"muted\":%3,\"videoType\":\"%4\"}}")
+                                   .arg(m_endpointId, audioMuted, videoMuted, m_videoType);
 
     // Jitsi calls these commands, but on the wire they are simply presence
     // children, and the web client reads them straight back out of it.

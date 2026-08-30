@@ -21,6 +21,7 @@
 #include "media/videopipeline.h"
 #include "mediadevices.h"
 #include "portal/cameraportal.h"
+#include "portal/screenportal.h"
 
 namespace {
 /** The tallest picture worth sending, and worth asking for when there is one to show. */
@@ -70,6 +71,7 @@ ConferenceController::ConferenceController(QObject *parent)
     , m_preview(new VideoPipeline(this))
     , m_devices(new MediaDevices(this))
     , m_portal(new CameraPortal(this))
+    , m_screen(new ScreenPortal(this))
     , m_media(new MediaSession(this))
     , m_bridge(new ColibriChannel(this))
     , m_mediaThread(new QThread(this))
@@ -101,6 +103,18 @@ ConferenceController::ConferenceController(QObject *parent)
 
     m_tileRetryTimer->setInterval(200);
     connect(m_tileRetryTimer, &QTimer::timeout, this, &ConferenceController::attachPendingTiles);
+
+    connect(m_screen, &ScreenPortal::shareReady, this, &ConferenceController::sendSharedScreen);
+    connect(m_screen, &ScreenPortal::shareFailed, this, [this](const QString &reason) {
+        setErrorMessage(reason);
+        if (m_screenSharing) {
+            m_screenSharing = false;
+            Q_EMIT screenSharingChanged();
+        }
+    });
+    // Stopping from the desktop's own indicator has to reach the call as well, or
+    // the sharing goes on being advertised after the picture behind it has gone.
+    connect(m_screen, &ScreenPortal::shareStopped, this, &ConferenceController::stopScreenShare);
 
     connect(m_portal, &CameraPortal::accessGranted, this, [this]() {
         m_waitingForPortal = false;
@@ -1153,6 +1167,75 @@ void ConferenceController::openBridgeChannel()
     }
 
     m_bridge->open(QUrl(m_offer.colibriWebSocketUrl));
+}
+
+bool ConferenceController::screenSharing() const { return m_screenSharing; }
+
+bool ConferenceController::screenSharingAvailable() const { return ScreenPortal::isAvailable(); }
+
+void ConferenceController::startScreenShare()
+{
+    if (m_screenSharing || !m_mediaRunning) {
+        return;
+    }
+    m_screen->requestShare();
+}
+
+void ConferenceController::stopScreenShare()
+{
+    if (!m_screenSharing) {
+        return;
+    }
+
+    m_screen->stopShare();
+    m_screenSharing = false;
+    Q_EMIT screenSharingChanged();
+
+    m_conference->setVideoType(QStringLiteral("camera"));
+    sendCameraAgain();
+}
+
+void ConferenceController::sendSharedScreen(int fd, uint nodeId)
+{
+    GstElement *source = gst_element_factory_make("pipewiresrc", nullptr);
+    if (!source) {
+        setErrorMessage(tr("Kitsi is missing the PipeWire support needed to share a screen."));
+        return;
+    }
+
+    // The portal hands over a connection and the number of the stream on it. Unlike
+    // a camera, which is named, a shared screen exists only for this session, so the
+    // number is the only way to say which stream is meant.
+    g_object_set(source, "fd", fd, "path", QString::number(nodeId).toUtf8().constData(), nullptr);
+
+    // A screen is not a camera: it can be any size, it produces a frame only when
+    // something changes, and it has no format worth choosing. Only the kind of
+    // picture is asked for, and the branch it joins does the rest.
+    GstCaps *wanted = gst_caps_new_empty_simple("video/x-raw");
+    GstElement *wrapped = CameraSource::wrap(source, wanted);
+    if (!wrapped) {
+        setErrorMessage(tr("The shared picture could not be prepared."));
+        return;
+    }
+
+    m_screenSharing = true;
+    Q_EMIT screenSharingChanged();
+
+    // Told to the room, so the others show it as a shared screen rather than as a
+    // camera that has suddenly changed shape.
+    m_conference->setVideoType(QStringLiteral("desktop"));
+
+    QMetaObject::invokeMethod(m_media, "replaceVideoSource", Qt::QueuedConnection, Q_ARG(GstElement *, wrapped));
+}
+
+void ConferenceController::sendCameraAgain()
+{
+    if (!m_mediaRunning) {
+        return;
+    }
+
+    GstElement *camera = m_cameraEnabled ? createCameraSource() : nullptr;
+    QMetaObject::invokeMethod(m_media, "replaceVideoSource", Qt::QueuedConnection, Q_ARG(GstElement *, camera));
 }
 
 void ConferenceController::handleCameraFailure(const QString &reason)

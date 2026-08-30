@@ -112,6 +112,15 @@ public Q_SLOTS:
      */
     void setAudioMuted(bool muted);
     void setVideoMuted(bool muted);
+    /**
+     * Sends @p source in place of whatever is being sent now, and takes ownership.
+     *
+     * The call is not renegotiated: the picture behind the stream changes and the
+     * stream itself carries on, so the other side sees the new one appear where the
+     * old one was rather than a camera going and another arriving. A null source
+     * puts the previous one back on.
+     */
+    void replaceVideoSource(GstElement *source);
 
     /**
      * Shows our own camera in @p sink, which is taken over whatever state the
@@ -248,6 +257,8 @@ private:
     bool m_localVideoAttached = false;
     /** Whether our camera has already been put down after failing. */
     bool m_cameraStopped = false;
+    /** What the outgoing picture is read into, so its source can be exchanged. */
+    GstElement *m_videoEntry = nullptr;
     bool m_echoProbeReady = false;
     bool m_audioMuted = false;
     bool m_videoMuted = false;

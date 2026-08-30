@@ -57,6 +57,13 @@ public:
 
     /** Changes the name the room shows for us, mid-call if need be. */
     void setNickname(const QString &nickname);
+    /**
+     * Says whether our outgoing picture is a camera or a shared screen.
+     *
+     * The room shows the two differently, and it reads this rather than guessing
+     * from the picture itself.
+     */
+    void setVideoType(const QString &videoType);
 
     /** Sends a Jingle body, such as a session-accept, to the focus. */
     void sendJingle(const QString &jingleBody);
@@ -148,4 +155,5 @@ private:
     bool m_isModerator = false;
     bool m_audioMuted = false;
     bool m_videoMuted = false;
+    QString m_videoType = QStringLiteral("camera");
 };

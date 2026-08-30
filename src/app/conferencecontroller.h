@@ -21,6 +21,7 @@ class JitsiConference;
 class VideoPipeline;
 class MediaDevices;
 class CameraPortal;
+class ScreenPortal;
 class ColibriChannel;
 
 /**
@@ -39,6 +40,8 @@ class ConferenceController : public QObject
     Q_PROPERTY(QString cameraId READ cameraId WRITE setCameraId NOTIFY cameraIdChanged)
     Q_PROPERTY(QString microphoneId READ microphoneId WRITE setMicrophoneId NOTIFY microphoneIdChanged)
     Q_PROPERTY(bool cameraEnabled READ cameraEnabled WRITE setCameraEnabled NOTIFY cameraEnabledChanged)
+    Q_PROPERTY(bool screenSharing READ screenSharing NOTIFY screenSharingChanged)
+    Q_PROPERTY(bool screenSharingAvailable READ screenSharingAvailable CONSTANT)
     Q_PROPERTY(bool microphoneEnabled READ microphoneEnabled WRITE setMicrophoneEnabled NOTIFY microphoneEnabledChanged)
 
     Q_PROPERTY(State state READ state NOTIFY stateChanged)
@@ -118,6 +121,18 @@ public:
     Q_INVOKABLE void attachRemoteVideo(int id, QQuickItem *item);
 
     Q_INVOKABLE void join();
+
+    bool screenSharing() const;
+    bool screenSharingAvailable() const;
+    /**
+     * Offers the desktop's own picker, and sends what is chosen.
+     *
+     * The shared picture goes out in place of the camera rather than alongside it,
+     * so the people watching see it appear where the camera was.
+     */
+    Q_INVOKABLE void startScreenShare();
+    /** Stops sharing and puts the camera back. */
+    Q_INVOKABLE void stopScreenShare();
     Q_INVOKABLE void leave();
     Q_INVOKABLE void sendChatMessage(const QString &body);
 
@@ -136,6 +151,7 @@ Q_SIGNALS:
     void cameraIdChanged();
     void microphoneIdChanged();
     void cameraEnabledChanged();
+    void screenSharingChanged();
     void microphoneEnabledChanged();
     void stateChanged();
     void isModeratorChanged();
@@ -191,6 +207,10 @@ private:
     void applyMuteState();
     /** Keeps the call going when our own camera stops, and tries it once more. */
     void handleCameraFailure(const QString &reason);
+    /** Puts the shared screen on the call in place of the camera. */
+    void sendSharedScreen(int fd, uint nodeId);
+    /** Puts the camera back on the call after sharing ends. */
+    void sendCameraAgain();
     /** Takes away the cameras of somebody who has left the room. */
     void dropCamerasOf(const QString &occupantJid);
 
@@ -247,6 +267,8 @@ private:
     QList<QPair<int, QPointer<QQuickItem>>> m_pendingTiles;
     /** How many times the camera has been asked for again since it last failed. */
     int m_cameraReopenTries = 0;
+    ScreenPortal *m_screen = nullptr;
+    bool m_screenSharing = false;
     int m_previewAttempts = 0;
     QString m_serverUrl;
     QString m_displayName;

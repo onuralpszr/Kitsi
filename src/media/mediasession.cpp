@@ -406,6 +406,7 @@ bool MediaSession::buildVideoSendBranch(
     m_videoValve = valve;
     m_videoEncoder = encoder;
     m_videoTee = tee;
+    m_videoEntry = queue;
     m_videoSource = videoSource;
     return true;
 }
@@ -757,6 +758,58 @@ void MediaSession::setVideoMuted(bool muted)
             gst_object_unref(pad);
         }
     }
+}
+
+void MediaSession::replaceVideoSource(GstElement *source)
+{
+    if (!m_pipeline || !m_videoEntry) {
+        discard(source);
+        return;
+    }
+
+    // The old one is stopped before it is unlinked. A source taken out from under
+    // a running branch leaves that branch with nothing answering it, and on a call
+    // where everything shares one transport that is how a screen being shared stops
+    // everybody's picture.
+    if (m_videoSource) {
+        gst_element_set_locked_state(m_videoSource, TRUE);
+        gst_element_set_state(m_videoSource, GST_STATE_NULL);
+        gst_element_unlink(m_videoSource, m_videoEntry);
+        gst_bin_remove(GST_BIN(m_pipeline), m_videoSource);
+        m_videoSource = nullptr;
+    }
+
+    if (!source) {
+        return;
+    }
+
+    gst_bin_add(GST_BIN(m_pipeline), source);
+    if (!gst_element_link(source, m_videoEntry)) {
+        qCWarning(KITSI_MEDIA) << "The new picture could not be joined to the call";
+        gst_element_set_state(source, GST_STATE_NULL);
+        gst_bin_remove(GST_BIN(m_pipeline), source);
+        return;
+    }
+
+    m_videoSource = source;
+    m_cameraStopped = false;
+
+    if (!gst_element_sync_state_with_parent(source)) {
+        qCWarning(KITSI_MEDIA) << "The new picture would not start";
+        dropOurCamera(tr("The picture could not be started."));
+        return;
+    }
+
+    // Whatever the far side has is of the old picture, so ask for a fresh keyframe
+    // rather than leaving them on a stale one until the next scheduled one.
+    if (m_videoEncoder) {
+        if (GstPad *pad = gst_element_get_static_pad(m_videoEncoder, "src")) {
+            gst_pad_send_event(pad, gst_video_event_new_upstream_force_key_unit(GST_CLOCK_TIME_NONE, TRUE, 0));
+            gst_object_unref(pad);
+        }
+    }
+
+    qCDebug(KITSI_MEDIA) << "The outgoing picture has been changed over";
 }
 
 void MediaSession::setLocalVideoSink(GstElement *sink)
@@ -1234,6 +1287,7 @@ void MediaSession::stop()
     m_videoValve = nullptr;
     m_videoEncoder = nullptr;
     m_videoTee = nullptr;
+    m_videoEntry = nullptr;
     m_videoSource = nullptr;
     // The sinks belonged to the pipeline, so they went down with it.
     m_localVideoSink = nullptr;
