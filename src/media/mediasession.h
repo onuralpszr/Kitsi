@@ -71,15 +71,6 @@ public Q_SLOTS:
     void addRemoteCandidate(int mLineIndex, const QString &candidate);
 
     /**
-     * Replaces the remote description, keeping everything else as it is.
-     *
-     * Used when participants' streams come and go during a call. The answer this
-     * produces is applied locally and goes nowhere: the focus told us about the
-     * change, it is not asking to be told back.
-     */
-    void updateRemoteDescription(const QString &remoteOfferSdp);
-
-    /**
      * Stops sending, and gives the camera back while it lasts.
      *
      * Audio mutes by closing a valve, which keeps the SSRC alive so unmuting needs
@@ -197,8 +188,6 @@ private:
     bool m_echoProbeReady = false;
     bool m_audioMuted = false;
     bool m_videoMuted = false;
-    /** True while applying a change the focus made, whose answer stays local. */
-    bool m_renegotiating = false;
     quint32 m_audioSsrc = 0;
     quint32 m_videoSsrc = 0;
     QTimer *m_busTimer = nullptr;
