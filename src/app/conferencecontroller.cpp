@@ -1010,17 +1010,10 @@ void ConferenceController::applySourceChange(const QDomElement &jingle, bool add
     // The offer we hold is kept in step so the next change builds on this one, and
     // so the bridge can be told about a camera that has only just appeared.
     //
-    // webrtcbin is deliberately not told.
-    //
-    // A source-add never introduces a media section or a codec: it names new SSRCs
-    // on media that is already negotiated, and webrtcbin builds a receiver for an
-    // unknown SSRC by itself. Handing it a fresh description instead rebuilds its
-    // receive side underneath the streams already running, and every camera in the
-    // call stops at once.
-    //
-    // An earlier attempt at this appeared to prove the opposite, because at the time
-    // the answer offered VP8 alone and the cameras that failed to appear were VP9
-    // ones that could never have arrived either way.
+    // webrtcbin has to be told: it builds its receive side from the description, so
+    // a camera switched on after we joined is never negotiated for and never
+    // arrives. Doing so replaces the pads feeding the current tiles, which is why
+    // the session drops and rebuilds them rather than leaving them on dead pads.
     m_offer.sdp = updated;
 
     const QHash<quint32, JingleSdp::SourceOwner> changed = JingleSdp::sourcesFromJingle(jingle);
@@ -1038,6 +1031,12 @@ void ConferenceController::applySourceChange(const QDomElement &jingle, bool add
         QMetaObject::invokeMethod(m_media, "removeRemoteVideo", Qt::QueuedConnection, Q_ARG(quint32, it.key()));
     }
     updateVideoConstraints();
+
+    // Only when somebody appears. A departure needs no renegotiation, and doing one
+    // would interrupt everybody else for nothing.
+    if (added) {
+        QMetaObject::invokeMethod(m_media, "updateRemoteDescription", Qt::QueuedConnection, Q_ARG(QString, updated));
+    }
 }
 
 void ConferenceController::updateVideoConstraints()

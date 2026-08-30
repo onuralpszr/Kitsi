@@ -77,6 +77,17 @@ public Q_SLOTS:
      */
     void removeRemoteVideo(quint32 ssrc);
 
+    /**
+     * Replaces the remote description so cameras started after we joined reach us.
+     *
+     * webrtcbin builds its receive side from the description, so a stream it has
+     * not been told about never arrives. Applying a new one rebuilds that side:
+     * the pads feeding the current tiles are replaced by new ones, so the tiles are
+     * dropped first and rebuilt as the replacements appear. Anything on screen
+     * blinks; anything not yet on screen turns up at all, which is the trade.
+     */
+    void updateRemoteDescription(const QString &remoteOfferSdp);
+
     /** Feeds in a candidate that arrived by Jingle transport-info. */
     void addRemoteCandidate(int mLineIndex, const QString &candidate);
 

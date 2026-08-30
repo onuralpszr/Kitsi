@@ -591,6 +591,70 @@ void MediaSession::start(const QString &remoteOfferSdp, const MediaSession::Loca
     Q_EMIT started();
 }
 
+void MediaSession::updateRemoteDescription(const QString &remoteOfferSdp)
+{
+    if (!m_webrtc) {
+        return;
+    }
+
+    GstSDPMessage *offer = nullptr;
+    gst_sdp_message_new(&offer);
+    const QByteArray bytes = remoteOfferSdp.toUtf8();
+    if (gst_sdp_message_parse_buffer(
+            reinterpret_cast<const guint8 *>(bytes.constData()), static_cast<guint>(bytes.size()), offer)
+        != GST_SDP_OK) {
+        gst_sdp_message_free(offer);
+        qCWarning(KITSI_MEDIA) << "The updated offer could not be read";
+        return;
+    }
+
+    // The pads feeding the current tiles are about to be replaced, so the tiles go
+    // now. Left in place they would sit on pads nothing feeds any more, which is a
+    // screen full of frozen pictures and no way back.
+    const QList<int> going = m_remoteVideos.keys();
+    dropRemoteVideos();
+    for (const int id : going) {
+        QMetaObject::invokeMethod(this, [this, id]() { Q_EMIT remoteVideoRemoved(id); }, Qt::QueuedConnection);
+    }
+
+    qCDebug(KITSI_MEDIA) << "Applying an updated offer, dropping" << going.size() << "cameras to be rebuilt";
+
+    GstWebRTCSessionDescription *description = gst_webrtc_session_description_new(GST_WEBRTC_SDP_TYPE_OFFER, offer);
+    GstPromise *applied = gst_promise_new_with_change_func(
+        [](GstPromise *promise, gpointer data) {
+            auto *self = static_cast<MediaSession *>(data);
+            gst_promise_unref(promise);
+
+            GstPromise *answerPromise = gst_promise_new_with_change_func(
+                [](GstPromise *inner, gpointer innerData) {
+                    auto *session = static_cast<MediaSession *>(innerData);
+                    const GstStructure *reply = gst_promise_get_reply(inner);
+                    GstWebRTCSessionDescription *answer = nullptr;
+                    if (reply) {
+                        gst_structure_get(reply, "answer", GST_TYPE_WEBRTC_SESSION_DESCRIPTION, &answer, nullptr);
+                    }
+                    gst_promise_unref(inner);
+
+                    if (!answer) {
+                        return;
+                    }
+
+                    GstPromise *local = gst_promise_new();
+                    g_signal_emit_by_name(session->m_webrtc, "set-local-description", answer, local);
+                    gst_promise_interrupt(local);
+                    gst_promise_unref(local);
+                    gst_webrtc_session_description_free(answer);
+                },
+                self, nullptr);
+
+            g_signal_emit_by_name(self->m_webrtc, "create-answer", nullptr, answerPromise);
+        },
+        this, nullptr);
+
+    g_signal_emit_by_name(m_webrtc, "set-remote-description", description, applied);
+    gst_webrtc_session_description_free(description);
+}
+
 void MediaSession::addRemoteCandidate(int mLineIndex, const QString &candidate)
 {
     if (!m_webrtc) {
@@ -892,13 +956,27 @@ void MediaSession::discardStream(GstPad *pad)
 void MediaSession::dropRemoteVideos()
 {
     for (auto it = m_remoteVideos.begin(); it != m_remoteVideos.end(); ++it) {
+        if (m_pipeline) {
+            if (GstPad *peer = gst_pad_get_peer(it->pad)) {
+                gst_pad_unlink(it->pad, peer);
+                gst_object_unref(peer);
+            }
+
+            for (GstElement *element : { it->display, it->parking, it->decoder }) {
+                if (!element || GST_OBJECT_PARENT(element) != GST_OBJECT(m_pipeline)) {
+                    continue;
+                }
+                gst_element_set_state(element, GST_STATE_NULL);
+                gst_bin_remove(GST_BIN(m_pipeline), element);
+            }
+        }
+
         if (it->pad) {
             gst_object_unref(it->pad);
         }
         if (it->decoder) {
             gst_object_unref(it->decoder);
         }
-        // The rest belongs to the pipeline, which is going down around it.
     }
     m_remoteVideos.clear();
 }
