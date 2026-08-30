@@ -357,9 +357,25 @@ bool MediaSession::buildVideoSendBranch(
     g_object_set(valve, "drop", m_videoMuted ? TRUE : FALSE, nullptr);
 
     m_videoSsrc = newSsrc();
+
+    // VP8 first, because VP8 is what the encoder produces and the first entry is
+    // what gets negotiated for sending. The rest are here because this pad decides
+    // the whole media section, in both directions: a pad that permits only VP8
+    // yields an answer offering only VP8, and then a participant sending VP9 is
+    // dropped before anything can look at it. Permitting them costs nothing, since
+    // nothing here will ever produce one.
     GstCaps *rtpCaps = gst_caps_new_simple("application/x-rtp", "media", G_TYPE_STRING, "video", "encoding-name",
         G_TYPE_STRING, "VP8", "clock-rate", G_TYPE_INT, 90000, "payload", G_TYPE_INT, vp8PayloadType, "ssrc",
         G_TYPE_UINT, m_videoSsrc, nullptr);
+
+    for (const auto &[name, payload] : receivable) {
+        if (name == QLatin1String("VP8")) {
+            continue;
+        }
+        gst_caps_append_structure(rtpCaps,
+            gst_structure_new("application/x-rtp", "media", G_TYPE_STRING, "video", "encoding-name", G_TYPE_STRING,
+                name.toUtf8().constData(), "clock-rate", G_TYPE_INT, 90000, "payload", G_TYPE_INT, payload, nullptr));
+    }
     g_object_set(caps, "caps", rtpCaps, nullptr);
     gst_caps_unref(rtpCaps);
 
