@@ -157,6 +157,8 @@ private:
     /** Consumes and throws away a stream nothing here can make sense of. */
     void discardStream(GstPad *pad);
     void drainBus();
+    /** Logs which path the call settled on and how much has crossed it. */
+    void reportConnection();
 
     GstElement *m_pipeline = nullptr;
     GstElement *m_webrtc = nullptr;
@@ -171,15 +173,15 @@ private:
     /**
      * One remote camera.
      *
-     * A decoded pad with nobody on the other end takes the whole pipeline down the
-     * moment a packet arrives, so a stream with no tile yet is held blocked rather
-     * than left dangling or thrown away.
+     * Until the interface has a tile for it, the stream runs into a sink that throws
+     * the frames away. It cannot simply be left unread: every remote stream shares
+     * one transport, and one that stops being consumed stalls all of them.
      */
     struct RemoteVideo
     {
         GstPad *pad = nullptr;
         quint32 ssrc = 0;
-        gulong block = 0;
+        GstElement *parking = nullptr;
         GstElement *sink = nullptr;
         bool attached = false;
     };
@@ -193,4 +195,5 @@ private:
     quint32 m_audioSsrc = 0;
     quint32 m_videoSsrc = 0;
     QTimer *m_busTimer = nullptr;
+    QTimer *m_statsTimer = nullptr;
 };

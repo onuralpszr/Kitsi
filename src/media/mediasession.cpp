@@ -98,12 +98,16 @@ bool padCarriesVideo(GstPad *pad)
 MediaSession::MediaSession(QObject *parent)
     : QObject(parent)
     , m_busTimer(new QTimer(this))
+    , m_statsTimer(new QTimer(this))
 {
     // Pads arrive on GStreamer threads and are handed over by queued connection.
     qRegisterMetaType<GstPad *>();
 
     m_busTimer->setInterval(200);
     connect(m_busTimer, &QTimer::timeout, this, &MediaSession::drainBus);
+
+    m_statsTimer->setInterval(2000);
+    connect(m_statsTimer, &QTimer::timeout, this, &MediaSession::reportConnection);
 }
 
 MediaSession::~MediaSession() { stop(); }
@@ -550,6 +554,7 @@ void MediaSession::start(const QString &remoteOfferSdp, const MediaSession::Loca
     gst_webrtc_session_description_free(description);
 
     m_busTimer->start();
+    m_statsTimer->start();
     qCDebug(KITSI_MEDIA) << "The offer has been handed to webrtcbin, waiting for an answer";
     Q_EMIT started();
 }
@@ -733,20 +738,26 @@ void MediaSession::attachRemoteVideoSink(int id)
     }
 
     GstPad *headPad = gst_element_get_static_pad(head, "sink");
-    const bool linked = headPad && gst_pad_link(it->pad, headPad) == GST_PAD_LINK_OK;
-    if (headPad) {
-        gst_object_unref(headPad);
-    }
-
-    if (!linked) {
-        qCWarning(KITSI_MEDIA) << "Could not show remote camera" << id;
+    if (!headPad) {
         return;
     }
 
-    // There is somewhere for the pictures to go now, so let them flow.
-    if (it->block) {
-        gst_pad_remove_probe(it->pad, it->block);
-        it->block = 0;
+    // The stream is running into the parking sink, so it has to be moved rather
+    // than simply connected. Everything downstream is already built and playing,
+    // which keeps this to an unlink and a link.
+    if (it->parking) {
+        gst_pad_unlink(it->pad, gst_pad_get_peer(it->pad));
+        gst_element_set_state(it->parking, GST_STATE_NULL);
+        gst_bin_remove(GST_BIN(m_pipeline), it->parking);
+        it->parking = nullptr;
+    }
+
+    const GstPadLinkReturn linked = gst_pad_link(it->pad, headPad);
+    gst_object_unref(headPad);
+
+    if (linked != GST_PAD_LINK_OK) {
+        qCWarning(KITSI_MEDIA) << "Could not show remote camera" << id << "code" << linked;
+        return;
     }
 
     it->attached = true;
@@ -763,12 +774,23 @@ void MediaSession::attachDecodedStream(GstPad *pad, quint32 ssrc)
     video.pad = GST_PAD(gst_object_ref(pad));
     video.ssrc = ssrc;
 
-    // Hold the stream still until the interface has built somewhere to draw it.
-    // Blocking is not discarding: not a frame is lost, and an unlinked pad never
-    // gets the chance to take the pipeline down with it.
-    video.block = gst_pad_add_probe(
-        pad, GST_PAD_PROBE_TYPE_BLOCK_DOWNSTREAM,
-        [](GstPad *, GstPadProbeInfo *, gpointer) { return GST_PAD_PROBE_OK; }, nullptr, nullptr);
+    // Until there is a tile to draw into, the frames are consumed and dropped.
+    //
+    // Holding the pad instead, which is the obvious thing to do, is fatal: every
+    // remote stream shares one transport, and a pad that stops accepting data pushes
+    // back through its jitter buffer into that shared transport and stalls the whole
+    // call within a fraction of a second. Losing a few frames of one camera is the
+    // cheaper mistake by far.
+    video.parking = gst_element_factory_make("fakesink", nullptr);
+    if (video.parking) {
+        g_object_set(video.parking, "sync", FALSE, "async", FALSE, nullptr);
+        gst_bin_add(GST_BIN(m_pipeline), video.parking);
+        gst_element_sync_state_with_parent(video.parking);
+
+        GstPad *parkingPad = gst_element_get_static_pad(video.parking, "sink");
+        gst_pad_link(pad, parkingPad);
+        gst_object_unref(parkingPad);
+    }
 
     const int id = m_nextRemoteVideoId++;
     m_remoteVideos.insert(id, video);
@@ -796,13 +818,11 @@ void MediaSession::discardStream(GstPad *pad)
 void MediaSession::dropRemoteVideos()
 {
     for (auto it = m_remoteVideos.begin(); it != m_remoteVideos.end(); ++it) {
-        if (it->block) {
-            gst_pad_remove_probe(it->pad, it->block);
-        }
         if (it->pad) {
             gst_object_unref(it->pad);
         }
-        // The sinks belong to the pipeline, which is going down around them.
+        // The sinks and the parking sinks belong to the pipeline, which is going
+        // down around them.
     }
     m_remoteVideos.clear();
 }
@@ -930,6 +950,9 @@ void MediaSession::stop()
     if (m_busTimer) {
         m_busTimer->stop();
     }
+    if (m_statsTimer) {
+        m_statsTimer->stop();
+    }
 
     dropRemoteVideos();
 
@@ -955,6 +978,57 @@ void MediaSession::stop()
     m_echoProbeReady = false;
     m_audioSsrc = 0;
     m_videoSsrc = 0;
+}
+
+void MediaSession::reportConnection()
+{
+    if (!m_webrtc) {
+        return;
+    }
+
+    // webrtcbin knows which path it settled on and how much has crossed it. When a
+    // call goes quiet, that is the difference between nobody sending and nothing
+    // arriving, and there is no other way to tell them apart from out here.
+    GstPromise *promise = gst_promise_new_with_change_func(
+        [](GstPromise *promise, gpointer) {
+            const GstStructure *reply = gst_promise_get_reply(promise);
+            if (!reply) {
+                gst_promise_unref(promise);
+                return;
+            }
+
+            gst_structure_foreach(
+                reply,
+                [](GQuark, const GValue *value, gpointer) -> gboolean {
+                    if (!GST_VALUE_HOLDS_STRUCTURE(value)) {
+                        return TRUE;
+                    }
+
+                    const GstStructure *entry = gst_value_get_structure(value);
+                    const gchar *type = gst_structure_get_string(entry, "type");
+
+                    if (g_strcmp0(type, "candidate-pair") == 0) {
+                        gboolean nominated = FALSE;
+                        gst_structure_get_boolean(entry, "nominated", &nominated);
+                        if (!nominated) {
+                            return TRUE;
+                        }
+                    }
+
+                    if (g_strcmp0(type, "candidate-pair") == 0 || g_strcmp0(type, "transport") == 0) {
+                        gchar *text = gst_structure_to_string(entry);
+                        qCDebug(KITSI_MEDIA) << "Connection:" << text;
+                        g_free(text);
+                    }
+                    return TRUE;
+                },
+                nullptr);
+
+            gst_promise_unref(promise);
+        },
+        nullptr, nullptr);
+
+    g_signal_emit_by_name(m_webrtc, "get-stats", nullptr, promise);
 }
 
 void MediaSession::drainBus()
