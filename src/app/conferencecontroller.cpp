@@ -53,6 +53,15 @@ int heightForTileCount(int cameras)
 constexpr int CameraHandoverDelay = 400;
 /** How long to leave the camera alone before asking for it again. */
 constexpr int CameraReopenDelay = 1200;
+/**
+ * How many times to ask for the camera again before leaving it off.
+ *
+ * A browser handing a camera back does not do it the moment it is asked, so the
+ * device can stay busy for a few seconds after it looks free. Asking a handful of
+ * times over that window is the difference between switching between two programs
+ * working and appearing not to.
+ */
+constexpr int CameraReopenTries = 4;
 }
 
 ConferenceController::ConferenceController(QObject *parent)
@@ -381,7 +390,7 @@ void ConferenceController::setCameraEnabled(bool enabled)
         return;
     }
     m_cameraEnabled = enabled;
-    m_cameraReopenTried = false;
+    m_cameraReopenTries = 0;
     Q_EMIT cameraEnabledChanged();
     saveSettings();
     applyMuteState();
@@ -1154,8 +1163,9 @@ void ConferenceController::handleCameraFailure(const QString &reason)
     // not always free again by the time it is asked for. That is a moment's wait
     // rather than a fault, so it is worth asking once more before saying anything:
     // the call is unaffected either way, only this one picture is missing.
-    if (m_cameraEnabled && m_mediaRunning && !m_cameraReopenTried) {
-        m_cameraReopenTried = true;
+    if (m_cameraEnabled && m_mediaRunning && m_cameraReopenTries < CameraReopenTries) {
+        ++m_cameraReopenTries;
+        qCDebug(KITSI_MEDIA) << "Asking for the camera again, attempt" << m_cameraReopenTries;
         QTimer::singleShot(CameraReopenDelay, this, [this]() {
             if (m_cameraEnabled && m_mediaRunning) {
                 applyMuteState();

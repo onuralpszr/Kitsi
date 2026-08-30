@@ -233,6 +233,67 @@ private Q_SLOTS:
         gst_object_unref(pipeline);
     }
 
+    /*
+     * Somebody joining a call sends a stream that needs a decoder, and working out
+     * what the stream is takes a moment. A decoder that announces that moment on
+     * behalf of the whole pipeline takes the call out of playing while it settles,
+     * which is everybody's picture and sound stopping because one person arrived.
+     */
+    void aDecoderJoiningLateLetsTheCallCarryOn()
+    {
+        GstElement *pipeline = gst_pipeline_new("test");
+        GstElement *source = gst_element_factory_make("audiotestsrc", nullptr);
+        GstElement *sink = gst_element_factory_make("fakesink", nullptr);
+        QVERIFY(pipeline && source && sink);
+
+        g_object_set(source, "is-live", TRUE, nullptr);
+        gst_bin_add_many(GST_BIN(pipeline), source, sink, nullptr);
+        QVERIFY(gst_element_link(source, sink));
+        gst_element_set_state(pipeline, GST_STATE_PLAYING);
+        QCOMPARE(gst_element_get_state(pipeline, nullptr, nullptr, 5 * GST_SECOND), GST_STATE_CHANGE_SUCCESS);
+
+        // A decoder for a stream that has not started arriving yet.
+        GstElement *late = gst_element_factory_make("decodebin", nullptr);
+        QVERIFY(late);
+        g_object_set(late, "async-handling", TRUE, nullptr);
+        gst_bin_add(GST_BIN(pipeline), late);
+        gst_element_sync_state_with_parent(late);
+
+        GstState state = GST_STATE_VOID_PENDING;
+        QCOMPARE(gst_element_get_state(pipeline, &state, nullptr, GST_SECOND), GST_STATE_CHANGE_SUCCESS);
+        QCOMPARE(state, GST_STATE_PLAYING);
+
+        gst_element_set_state(pipeline, GST_STATE_NULL);
+        gst_object_unref(pipeline);
+    }
+
+    /* The same decoder left as it comes takes the call with it, which is the bug. */
+    void aDecoderLeftAsItComesHoldsTheCall()
+    {
+        GstElement *pipeline = gst_pipeline_new("test");
+        GstElement *source = gst_element_factory_make("audiotestsrc", nullptr);
+        GstElement *sink = gst_element_factory_make("fakesink", nullptr);
+        QVERIFY(pipeline && source && sink);
+
+        g_object_set(source, "is-live", TRUE, nullptr);
+        gst_bin_add_many(GST_BIN(pipeline), source, sink, nullptr);
+        QVERIFY(gst_element_link(source, sink));
+        gst_element_set_state(pipeline, GST_STATE_PLAYING);
+        QCOMPARE(gst_element_get_state(pipeline, nullptr, nullptr, 5 * GST_SECOND), GST_STATE_CHANGE_SUCCESS);
+
+        GstElement *late = gst_element_factory_make("decodebin", nullptr);
+        QVERIFY(late);
+        gst_bin_add(GST_BIN(pipeline), late);
+        gst_element_sync_state_with_parent(late);
+
+        GstState state = GST_STATE_VOID_PENDING;
+        QCOMPARE(gst_element_get_state(pipeline, &state, nullptr, GST_SECOND), GST_STATE_CHANGE_ASYNC);
+        QCOMPARE(state, GST_STATE_PAUSED);
+
+        gst_element_set_state(pipeline, GST_STATE_NULL);
+        gst_object_unref(pipeline);
+    }
+
     /* The same sink left as it comes holds the whole pipeline, which is the bug. */
     void aSinkLeftAsItComesHoldsTheCall()
     {

@@ -822,6 +822,10 @@ GstElement *buildDisplayChain(GstElement *sink)
     // and still leaky so a sink that stops for good cannot stall anything upstream.
     g_object_set(queue, "leaky", 2, "max-size-buffers", 30, nullptr);
 
+    // Kept to itself for the same reason a decoder is: a tile appearing must not
+    // take the call out of playing while it settles.
+    g_object_set(bin, "async-handling", TRUE, nullptr);
+
     gst_bin_add_many(GST_BIN(bin), queue, convert, upload, glconvert, sink, nullptr);
 
     if (!gst_element_link_many(queue, convert, upload, glconvert, sink, nullptr)) {
@@ -1085,6 +1089,14 @@ void MediaSession::attachReceiver(GstPad *pad)
         qCWarning(KITSI_MEDIA) << "Cannot decode an incoming stream without decodebin";
         return;
     }
+
+    // This stream is joining a call that is already running, and working out what a
+    // stream is takes a moment. Left to say so in the usual way, that moment is
+    // spoken on behalf of the whole pipeline: it drops out of playing and back to
+    // paused, and everybody's picture and sound stops until the newcomer is sorted
+    // out. It is asked to keep that to itself, so one person arriving costs the
+    // people already here nothing.
+    g_object_set(decode, "async-handling", TRUE, nullptr);
 
     GstCaps *incoming = gst_pad_get_current_caps(pad);
     gchar *description = incoming ? gst_caps_to_string(incoming) : g_strdup("(no caps)");

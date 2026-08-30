@@ -245,8 +245,8 @@ private:
     QTimer *m_tileRetryTimer = nullptr;
     /** Tiles waiting for a window that has drawn, so their sink can take a context. */
     QList<QPair<int, QPointer<QQuickItem>>> m_pendingTiles;
-    /** Whether the camera has already been asked for a second time this attempt. */
-    bool m_cameraReopenTried = false;
+    /** How many times the camera has been asked for again since it last failed. */
+    int m_cameraReopenTries = 0;
     int m_previewAttempts = 0;
     QString m_serverUrl;
     QString m_displayName;
