@@ -682,15 +682,17 @@ namespace {
  * can share the display connection Qt is already using rather than making a second
  * one that draws nothing.
  */
-GstElement *buildDisplayChain(GstElement *pipeline, GstElement *sink)
+GstElement *buildDisplayChain(GstElement *sink)
 {
+    GstElement *bin = gst_bin_new(nullptr);
     GstElement *queue = gst_element_factory_make("queue", nullptr);
     GstElement *convert = gst_element_factory_make("videoconvert", nullptr);
     GstElement *upload = gst_element_factory_make("glupload", nullptr);
     GstElement *glconvert = gst_element_factory_make("glcolorconvert", nullptr);
 
-    if (!queue || !convert || !upload || !glconvert) {
+    if (!bin || !queue || !convert || !upload || !glconvert) {
         qCWarning(KITSI_MEDIA) << "A GStreamer element needed to show video is missing";
+        discard(bin);
         discard(queue);
         discard(convert);
         discard(upload);
@@ -698,25 +700,25 @@ GstElement *buildDisplayChain(GstElement *pipeline, GstElement *sink)
         return nullptr;
     }
 
-    // A late sink must not stall the branch feeding it while it works out its size.
     // Deep enough to ride out a scheduling hiccup without discarding pictures,
     // and still leaky so a sink that stops for good cannot stall anything upstream.
     g_object_set(queue, "leaky", 2, "max-size-buffers", 30, nullptr);
 
-    // The sink is already in READY: it was taken there by whoever built it, on the
-    // thread that could give it a context.
-    gst_bin_add_many(GST_BIN(pipeline), queue, convert, upload, glconvert, nullptr);
+    gst_bin_add_many(GST_BIN(bin), queue, convert, upload, glconvert, sink, nullptr);
 
     if (!gst_element_link_many(queue, convert, upload, glconvert, sink, nullptr)) {
         qCWarning(KITSI_MEDIA) << "Could not link the video display chain";
+        gst_object_unref(bin);
         return nullptr;
     }
 
-    for (GstElement *element : { queue, convert, upload, glconvert, sink }) {
-        gst_element_sync_state_with_parent(element);
-    }
+    // Everything the stream needs is inside this bin, so when the participant goes
+    // the whole lot goes with them rather than being left running with no input.
+    GstPad *queuePad = gst_element_get_static_pad(queue, "sink");
+    gst_element_add_pad(bin, gst_ghost_pad_new("sink", queuePad));
+    gst_object_unref(queuePad);
 
-    return queue;
+    return bin;
 }
 
 }
@@ -727,23 +729,24 @@ void MediaSession::attachLocalVideoSink()
         return;
     }
 
-    if (GST_OBJECT_PARENT(m_localVideoSink) != GST_OBJECT(m_pipeline)) {
-        gst_bin_add(GST_BIN(m_pipeline), m_localVideoSink);
-    }
-
-    GstElement *head = buildDisplayChain(m_pipeline, m_localVideoSink);
-    if (!head) {
+    // The sink goes inside the display bin, so it must not already belong to the
+    // pipeline: an element has one parent.
+    GstElement *display = buildDisplayChain(m_localVideoSink);
+    if (!display) {
         return;
     }
 
+    gst_bin_add(GST_BIN(m_pipeline), display);
+    gst_element_sync_state_with_parent(display);
+
     GstPad *teePad = gst_element_request_pad_simple(m_videoTee, "src_%u");
-    GstPad *headPad = gst_element_get_static_pad(head, "sink");
-    const bool linked = teePad && headPad && gst_pad_link(teePad, headPad) == GST_PAD_LINK_OK;
+    GstPad *displayPad = gst_element_get_static_pad(display, "sink");
+    const bool linked = teePad && displayPad && gst_pad_link(teePad, displayPad) == GST_PAD_LINK_OK;
     if (teePad) {
         gst_object_unref(teePad);
     }
-    if (headPad) {
-        gst_object_unref(headPad);
+    if (displayPad) {
+        gst_object_unref(displayPad);
     }
 
     if (!linked) {
@@ -762,40 +765,76 @@ void MediaSession::attachRemoteVideoSink(int id)
         return;
     }
 
-    if (GST_OBJECT_PARENT(it->sink) != GST_OBJECT(m_pipeline)) {
-        gst_bin_add(GST_BIN(m_pipeline), it->sink);
-    }
-
-    GstElement *head = buildDisplayChain(m_pipeline, it->sink);
-    if (!head) {
+    GstElement *display = buildDisplayChain(it->sink);
+    if (!display) {
         return;
     }
 
-    GstPad *headPad = gst_element_get_static_pad(head, "sink");
-    if (!headPad) {
+    gst_bin_add(GST_BIN(m_pipeline), display);
+    gst_element_sync_state_with_parent(display);
+
+    GstPad *displayPad = gst_element_get_static_pad(display, "sink");
+    if (!displayPad) {
         return;
     }
 
     // The stream is running into the parking sink, so it has to be moved rather
-    // than simply connected. Everything downstream is already built and playing,
-    // which keeps this to an unlink and a link.
+    // than simply connected.
     if (it->parking) {
-        gst_pad_unlink(it->pad, gst_pad_get_peer(it->pad));
+        if (GstPad *peer = gst_pad_get_peer(it->pad)) {
+            gst_pad_unlink(it->pad, peer);
+            gst_object_unref(peer);
+        }
         gst_element_set_state(it->parking, GST_STATE_NULL);
         gst_bin_remove(GST_BIN(m_pipeline), it->parking);
         it->parking = nullptr;
     }
 
-    const GstPadLinkReturn linked = gst_pad_link(it->pad, headPad);
-    gst_object_unref(headPad);
+    const GstPadLinkReturn linked = gst_pad_link(it->pad, displayPad);
+    gst_object_unref(displayPad);
 
     if (linked != GST_PAD_LINK_OK) {
         qCWarning(KITSI_MEDIA) << "Could not show remote camera" << id << "code" << linked;
         return;
     }
 
+    it->display = display;
     it->attached = true;
     qCDebug(KITSI_MEDIA) << "Remote camera" << id << "is on screen";
+}
+
+void MediaSession::removeRemoteVideo(quint32 ssrc)
+{
+    for (auto it = m_remoteVideos.begin(); it != m_remoteVideos.end(); ++it) {
+        if (it->ssrc != ssrc) {
+            continue;
+        }
+
+        const int id = it.key();
+        qCDebug(KITSI_MEDIA) << "Remote camera" << id << "has gone";
+
+        // Everything this stream brought with it goes now. Left behind, each
+        // departed participant keeps a decoder and its threads running for the rest
+        // of the call, and enough of them will bring the call down.
+        if (GstPad *peer = gst_pad_get_peer(it->pad)) {
+            gst_pad_unlink(it->pad, peer);
+            gst_object_unref(peer);
+        }
+
+        for (GstElement *element : { it->display, it->parking, it->decoder }) {
+            if (!element) {
+                continue;
+            }
+            gst_element_set_state(element, GST_STATE_NULL);
+            gst_bin_remove(GST_BIN(m_pipeline), element);
+        }
+
+        gst_object_unref(it->pad);
+        m_remoteVideos.erase(it);
+
+        QMetaObject::invokeMethod(this, [this, id]() { Q_EMIT remoteVideoRemoved(id); }, Qt::QueuedConnection);
+        return;
+    }
 }
 
 void MediaSession::attachDecodedStream(GstPad *pad, quint32 ssrc)
@@ -807,6 +846,7 @@ void MediaSession::attachDecodedStream(GstPad *pad, quint32 ssrc)
     RemoteVideo video;
     video.pad = GST_PAD(gst_object_ref(pad));
     video.ssrc = ssrc;
+    video.decoder = gst_pad_get_parent_element(pad);
 
     // Until there is a tile to draw into, the frames are consumed and dropped.
     //
@@ -855,8 +895,10 @@ void MediaSession::dropRemoteVideos()
         if (it->pad) {
             gst_object_unref(it->pad);
         }
-        // The sinks and the parking sinks belong to the pipeline, which is going
-        // down around them.
+        if (it->decoder) {
+            gst_object_unref(it->decoder);
+        }
+        // The rest belongs to the pipeline, which is going down around it.
     }
     m_remoteVideos.clear();
 }

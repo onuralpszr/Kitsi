@@ -69,6 +69,7 @@ ConferenceController::ConferenceController(QObject *parent)
     // something Qt knows how to carry in a queued call.
     qRegisterMetaType<QQuickItem *>();
     qRegisterMetaType<GstElement *>();
+    qRegisterMetaType<quint32>("quint32");
 
     loadSettings();
 
@@ -1023,9 +1024,15 @@ void ConferenceController::applySourceChange(const QDomElement &jingle, bool add
     for (auto it = changed.constBegin(); it != changed.constEnd(); ++it) {
         if (added) {
             m_offer.sources.insert(it.key(), it.value());
-        } else {
-            m_offer.sources.remove(it.key());
+            continue;
         }
+
+        m_offer.sources.remove(it.key());
+
+        // Their decoder and their tile go with them. Left in place, every
+        // participant who has ever left keeps threads running for the rest of the
+        // call.
+        QMetaObject::invokeMethod(m_media, "removeRemoteVideo", Qt::QueuedConnection, Q_ARG(quint32, it.key()));
     }
     updateVideoConstraints();
 }

@@ -69,6 +69,14 @@ public Q_SLOTS:
 
     void stop();
 
+    /**
+     * Forgets the camera sending under @p ssrc, taking its decoder and its tile with it.
+     *
+     * A participant who leaves otherwise keeps a decoder and its threads running for
+     * the rest of the call, and enough of those will bring the call down.
+     */
+    void removeRemoteVideo(quint32 ssrc);
+
     /** Feeds in a candidate that arrived by Jingle transport-info. */
     void addRemoteCandidate(int mLineIndex, const QString &candidate);
 
@@ -183,7 +191,11 @@ private:
     {
         GstPad *pad = nullptr;
         quint32 ssrc = 0;
+        /** The decoder that produced this stream, kept so it can be taken away. */
+        GstElement *decoder = nullptr;
         GstElement *parking = nullptr;
+        /** Everything that draws this stream, in one bin so it leaves in one piece. */
+        GstElement *display = nullptr;
         GstElement *sink = nullptr;
         bool attached = false;
     };
