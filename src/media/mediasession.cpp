@@ -1143,8 +1143,19 @@ void MediaSession::stop()
 
 void MediaSession::reportConnection()
 {
-    if (!m_webrtc) {
+    if (!m_webrtc || !m_pipeline) {
         return;
+    }
+
+    // A stalled call and a quiet one look identical from the interface, so the state
+    // is worth saying out loud: a pipeline that never reached playing holds every
+    // stream still while the network side carries on as if nothing were wrong.
+    GstState state = GST_STATE_VOID_PENDING;
+    GstState pending = GST_STATE_VOID_PENDING;
+    gst_element_get_state(m_pipeline, &state, &pending, 0);
+    if (state != GST_STATE_PLAYING) {
+        qCWarning(KITSI_MEDIA) << "The call pipeline is" << gst_element_state_get_name(state) << "and heading for"
+                               << gst_element_state_get_name(pending);
     }
 
     // webrtcbin knows which path it settled on and how much has crossed it. When a
@@ -1166,21 +1177,39 @@ void MediaSession::reportConnection()
                     }
 
                     const GstStructure *entry = gst_value_get_structure(value);
-                    const gchar *type = gst_structure_get_string(entry, "type");
 
-                    if (g_strcmp0(type, "candidate-pair") == 0) {
+                    // The kind of entry is an enum rather than a string, and asking
+                    // for it as a string quietly answers nothing at all.
+                    GstWebRTCStatsType type = GST_WEBRTC_STATS_CODEC;
+                    if (!gst_structure_get(entry, "type", GST_TYPE_WEBRTC_STATS_TYPE, &type, nullptr)) {
+                        return TRUE;
+                    }
+
+                    if (type == GST_WEBRTC_STATS_INBOUND_RTP) {
+                        guint ssrc = 0;
+                        guint64 packets = 0;
+                        gint64 lost = 0;
+                        gst_structure_get_uint(entry, "ssrc", &ssrc);
+                        gst_structure_get_uint64(entry, "packets-received", &packets);
+                        gst_structure_get_int64(entry, "packets-lost", &lost);
+                        qCDebug(KITSI_MEDIA) << "Arriving:" << gst_structure_get_string(entry, "kind") << "ssrc" << ssrc
+                                             << "packets" << packets << "lost" << lost;
+                        return TRUE;
+                    }
+
+                    if (type == GST_WEBRTC_STATS_CANDIDATE_PAIR) {
                         gboolean nominated = FALSE;
                         gst_structure_get_boolean(entry, "nominated", &nominated);
                         if (!nominated) {
                             return TRUE;
                         }
+                    } else if (type != GST_WEBRTC_STATS_TRANSPORT) {
+                        return TRUE;
                     }
 
-                    if (g_strcmp0(type, "candidate-pair") == 0 || g_strcmp0(type, "transport") == 0) {
-                        gchar *text = gst_structure_to_string(entry);
-                        qCDebug(KITSI_MEDIA) << "Connection:" << text;
-                        g_free(text);
-                    }
+                    gchar *text = gst_structure_to_string(entry);
+                    qCDebug(KITSI_MEDIA) << "Connection:" << text;
+                    g_free(text);
                     return TRUE;
                 },
                 nullptr);
