@@ -191,6 +191,8 @@ private:
     void applyMuteState();
     /** Keeps the call going when our own camera stops, and tries it once more. */
     void handleCameraFailure(const QString &reason);
+    /** Takes away the cameras of somebody who has left the room. */
+    void dropCamerasOf(const QString &occupantJid);
 
     JitsiConference *m_conference = nullptr;
     VideoPipeline *m_preview = nullptr;

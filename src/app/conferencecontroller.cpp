@@ -166,6 +166,7 @@ ConferenceController::ConferenceController(QObject *parent)
     connect(&m_participants, &ParticipantModel::countChanged, this, &ConferenceController::participantCountChanged);
 
     connect(m_conference, &JitsiConference::participantLeft, &m_participants, &ParticipantModel::remove);
+    connect(m_conference, &JitsiConference::participantLeft, this, &ConferenceController::dropCamerasOf);
 
     connect(m_conference, &JitsiConference::chatMessageReceived, this,
         [this](const QString &occupantJid, const QString &body, const QDateTime &timestamp, bool) {
@@ -1055,6 +1056,39 @@ void ConferenceController::applySourceChange(const QDomElement &jingle, bool add
     if (added) {
         QMetaObject::invokeMethod(m_media, "updateRemoteDescription", Qt::QueuedConnection, Q_ARG(QString, updated));
     }
+}
+
+void ConferenceController::dropCamerasOf(const QString &occupantJid)
+{
+    // Somebody walking out of the room does not always come with a source-remove:
+    // the focus tells us about a camera being switched off, but a person who simply
+    // leaves just stops being in the room. Their tile then keeps the last picture
+    // that ever arrived, which reads as their camera having frozen when in truth
+    // they are not here any more.
+    const QString endpoint = occupantJid.section(QLatin1Char('/'), 1);
+    if (endpoint.isEmpty()) {
+        return;
+    }
+
+    QList<quint32> theirs;
+    for (auto it = m_offer.sources.constBegin(); it != m_offer.sources.constEnd(); ++it) {
+        if (it.value().endpointId == endpoint) {
+            theirs.append(it.key());
+        }
+    }
+
+    if (theirs.isEmpty()) {
+        return;
+    }
+
+    qCDebug(KITSI_MEDIA) << "Taking away" << theirs.size() << "stream(s) left behind by" << endpoint;
+
+    for (const quint32 ssrc : std::as_const(theirs)) {
+        m_offer.sources.remove(ssrc);
+        QMetaObject::invokeMethod(m_media, "removeRemoteVideo", Qt::QueuedConnection, Q_ARG(quint32, ssrc));
+    }
+
+    updateVideoConstraints();
 }
 
 void ConferenceController::updateVideoConstraints()
