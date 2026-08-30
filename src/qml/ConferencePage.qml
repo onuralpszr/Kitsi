@@ -83,6 +83,7 @@ Kirigami.Page {
                         required property int streamId
                         required property string name
                         required property string avatarUrl
+                        required property bool muted
 
                         readonly property bool isFocused: tile.streamId === stage.focused
                         // Position along the bottom strip. The tile on stage leaves
@@ -136,6 +137,11 @@ Kirigami.Page {
                         GstGLQt6VideoItem {
                             id: remoteView
                             anchors.fill: parent
+                            // A camera that has been switched off simply stops
+                            // sending, which on screen is the last picture frozen
+                            // rather than no picture. Hiding it shows the person
+                            // instead, which is what actually happened.
+                            visible: !tile.muted
                             // The stream is drawn here from the moment it exists, so
                             // moving between the grid and the stage never rebuilds it.
                             Component.onCompleted: page.controller.attachRemoteVideo(tile.streamId, remoteView)

@@ -90,6 +90,14 @@ Q_SIGNALS:
     void participantLeft(const QString &occupantJid);
     /** An occupant told us how to picture them. Either field may be empty. */
     void participantIdentityChanged(const QString &occupantJid, const QString &email, const QString &avatarUrl);
+    /**
+     * An occupant turned their camera on or off.
+     *
+     * The stream simply stops when a camera is switched off, which on screen is a
+     * frozen picture rather than an absent one, so the room says so in presence and
+     * this is how we hear about it.
+     */
+    void participantVideoMutedChanged(const QString &occupantJid, bool muted);
     /** A room chat message. Delayed messages are the room history on join. */
     void chatMessageReceived(
         const QString &occupantJid, const QString &body, const QDateTime &timestamp, bool fromHistory);

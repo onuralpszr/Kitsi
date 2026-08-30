@@ -185,6 +185,9 @@ ConferenceController::ConferenceController(QObject *parent)
 
     connect(m_conference, &JitsiConference::participantRoleChanged, &m_participants, &ParticipantModel::setModerator);
 
+    connect(m_conference, &JitsiConference::participantVideoMutedChanged, this,
+        [this](const QString &jid, bool muted) { m_remoteVideos.setMuted(jid.section(QLatin1Char('/'), 1), muted); });
+
     connect(m_conference, &JitsiConference::participantIdentityChanged, this,
         [this](const QString &jid, const QString &email, const QString &avatarUrl) {
             m_participants.setAvatarUrl(jid, Gravatar::pictureFor(email, avatarUrl));
@@ -242,7 +245,7 @@ ConferenceController::ConferenceController(QObject *parent)
             avatarUrl = m_participants.avatarUrlFor(jid);
         }
 
-        m_remoteVideos.add(id, name, avatarUrl);
+        m_remoteVideos.add(id, owner.endpointId, name, avatarUrl);
     });
 
     connect(m_media, &MediaSession::remoteVideoRemoved, this, [this](int id) {

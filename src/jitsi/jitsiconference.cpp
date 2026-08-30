@@ -3,6 +3,8 @@
 
 #include "jitsiconference.h"
 
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QTimer>
 #include <QUrlQuery>
 #include <QUuid>
@@ -484,6 +486,18 @@ void JitsiConference::handlePresence(const QDomElement &element, const QString &
     if (m_moderators.value(from, false) != moderator) {
         m_moderators.insert(from, moderator);
         Q_EMIT participantRoleChanged(from, moderator);
+    }
+
+    // SourceInfo describes each of their streams, including whether it is muted.
+    // The camera is always named after the endpoint with a v0 on the end.
+    const QString sourceInfo = element.firstChildElement(QStringLiteral("SourceInfo")).text();
+    if (!sourceInfo.isEmpty()) {
+        const QJsonObject sources = QJsonDocument::fromJson(sourceInfo.toUtf8()).object();
+        const QString cameraName = occupant + QStringLiteral("-v0");
+        if (sources.contains(cameraName)) {
+            Q_EMIT participantVideoMutedChanged(
+                from, sources.value(cameraName).toObject().value(QStringLiteral("muted")).toBool());
+        }
     }
 
     const QString email = element.firstChildElement(QStringLiteral("email")).text().trimmed();

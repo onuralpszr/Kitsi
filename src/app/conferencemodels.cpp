@@ -228,6 +228,8 @@ QVariant RemoteVideoModel::data(const QModelIndex &index, int role) const
         return stream.name;
     case AvatarUrlRole:
         return stream.avatarUrl;
+    case MutedRole:
+        return stream.muted;
     default:
         return QVariant();
     }
@@ -239,10 +241,22 @@ QHash<int, QByteArray> RemoteVideoModel::roleNames() const
         { StreamIdRole, QByteArrayLiteral("streamId") },
         { NameRole, QByteArrayLiteral("name") },
         { AvatarUrlRole, QByteArrayLiteral("avatarUrl") },
+        { MutedRole, QByteArrayLiteral("muted") },
     };
 }
 
-void RemoteVideoModel::add(int streamId, const QString &name, const QString &avatarUrl)
+void RemoteVideoModel::setMuted(const QString &endpointId, bool muted)
+{
+    for (int i = 0; i < m_streams.size(); ++i) {
+        if (m_streams.at(i).endpointId != endpointId || m_streams.at(i).muted == muted) {
+            continue;
+        }
+        m_streams[i].muted = muted;
+        Q_EMIT dataChanged(index(i), index(i), { MutedRole });
+    }
+}
+
+void RemoteVideoModel::add(int streamId, const QString &endpointId, const QString &name, const QString &avatarUrl)
 {
     for (const Stream &stream : m_streams) {
         if (stream.streamId == streamId) {
@@ -252,6 +266,7 @@ void RemoteVideoModel::add(int streamId, const QString &name, const QString &ava
 
     Stream stream;
     stream.streamId = streamId;
+    stream.endpointId = endpointId;
     stream.name = name;
     stream.avatarUrl = avatarUrl;
 

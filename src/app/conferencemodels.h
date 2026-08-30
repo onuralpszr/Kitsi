@@ -80,6 +80,7 @@ public:
         StreamIdRole = Qt::UserRole + 1,
         NameRole,
         AvatarUrlRole,
+        MutedRole,
     };
 
     explicit RemoteVideoModel(QObject *parent = nullptr);
@@ -88,8 +89,10 @@ public:
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
 
-    void add(int streamId, const QString &name, const QString &avatarUrl);
+    void add(int streamId, const QString &endpointId, const QString &name, const QString &avatarUrl);
     void remove(int streamId);
+    /** Records that somebody switched their camera off, so their tile can say so. */
+    void setMuted(const QString &endpointId, bool muted);
     void clear();
 
 Q_SIGNALS:
@@ -99,8 +102,10 @@ private:
     struct Stream
     {
         int streamId = 0;
+        QString endpointId;
         QString name;
         QString avatarUrl;
+        bool muted = false;
     };
 
     QList<Stream> m_streams;
