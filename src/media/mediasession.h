@@ -41,17 +41,6 @@ public:
         GstElement *videoSource = nullptr;
         /** What we encode with. VP8 is the one codec we can produce today. */
         int vp8PayloadType = -1;
-        /**
-         * Every video codec the conference offered, by name and payload number.
-         *
-         * What we send and what we can be sent are not the same question. Other
-         * participants choose their own codec, and a conference where somebody uses
-         * VP9 is one where a VP8-only answer receives nothing at all: the packets
-         * arrive, match no payload type, and are dropped before anything sees them.
-         */
-        QList<QPair<QString, int>> receivableVideoCodecs;
-        /** Which media section carries video, counting from the top of the offer. */
-        int videoMediaIndex = -1;
     };
 
     explicit MediaSession(QObject *parent = nullptr);
@@ -147,10 +136,7 @@ private:
      * Builds the outgoing camera branch, ending in a tee so the same frames can be
      * shown locally without opening the camera a second time.
      */
-    bool buildVideoSendBranch(
-        GstElement *videoSource, int vp8PayloadType, const QList<QPair<QString, int>> &receivable);
-    /** Tells webrtcbin which video codecs we will accept, not merely which we send. */
-    void offerEveryVideoCodec();
+    bool buildVideoSendBranch(GstElement *videoSource, int vp8PayloadType);
     /**
      * Builds the playback chain up front.
      *
@@ -204,9 +190,6 @@ private:
     bool m_echoProbeReady = false;
     bool m_audioMuted = false;
     bool m_videoMuted = false;
-    /** What we will accept for video, applied once the transceivers know their kind. */
-    QList<QPair<QString, int>> m_receivableVideoCodecs;
-    int m_videoMediaIndex = -1;
     quint32 m_audioSsrc = 0;
     quint32 m_videoSsrc = 0;
     QTimer *m_busTimer = nullptr;

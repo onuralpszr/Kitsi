@@ -237,69 +237,8 @@ bool MediaSession::buildAudioSendBranch(GstElement *audioSource, int opusPayload
     return true;
 }
 
-void MediaSession::offerEveryVideoCodec()
+bool MediaSession::buildVideoSendBranch(GstElement *videoSource, int vp8PayloadType)
 {
-    if (m_receivableVideoCodecs.isEmpty()) {
-        return;
-    }
-
-    // Attaching a VP8 encoder makes webrtcbin answer with VP8 and nothing else,
-    // which decides what we can receive as well as what we send. Saying plainly
-    // which codecs we will accept is what lets somebody else's VP9 reach us.
-    //
-    // The transceiver is found by which media section it belongs to. Its kind stays
-    // unknown for one built from a sink pad, so matching on that finds nothing and
-    // the preference is quietly never applied.
-    GArray *transceivers = nullptr;
-    g_signal_emit_by_name(m_webrtc, "get-transceivers", &transceivers);
-    if (!transceivers) {
-        qCWarning(KITSI_MEDIA) << "webrtcbin reported no transceivers to set codecs on";
-        return;
-    }
-
-    GstCaps *preferences = gst_caps_new_empty();
-    for (const auto &[name, payload] : std::as_const(m_receivableVideoCodecs)) {
-        gst_caps_append_structure(preferences,
-            gst_structure_new("application/x-rtp", "media", G_TYPE_STRING, "video", "encoding-name", G_TYPE_STRING,
-                name.toUtf8().constData(), "clock-rate", G_TYPE_INT, 90000, "payload", G_TYPE_INT, payload, nullptr));
-    }
-
-    bool applied = false;
-    for (guint i = 0; i < transceivers->len; ++i) {
-        GstWebRTCRTPTransceiver *transceiver = g_array_index(transceivers, GstWebRTCRTPTransceiver *, i);
-
-        guint mline = 0;
-        GstWebRTCKind kind = GST_WEBRTC_KIND_UNKNOWN;
-        g_object_get(transceiver, "mlineindex", &mline, "kind", &kind, nullptr);
-
-        const bool isVideo = kind == GST_WEBRTC_KIND_VIDEO
-            || (kind == GST_WEBRTC_KIND_UNKNOWN && m_videoMediaIndex >= 0
-                && mline == static_cast<guint>(m_videoMediaIndex));
-        if (!isVideo) {
-            continue;
-        }
-
-        g_object_set(transceiver, "codec-preferences", preferences, nullptr);
-        applied = true;
-        qCDebug(KITSI_MEDIA) << "Media section" << mline << "will accept" << m_receivableVideoCodecs.size()
-                             << "video codecs";
-    }
-
-    if (!applied) {
-        qCWarning(KITSI_MEDIA) << "Found no video transceiver among" << transceivers->len << "to set codecs on";
-    }
-
-    gst_caps_unref(preferences);
-    g_array_unref(transceivers);
-}
-
-bool MediaSession::buildVideoSendBranch(
-    GstElement *videoSource, int vp8PayloadType, const QList<QPair<QString, int>> &receivable)
-{
-    // Applied later: a transceiver does not know whether it carries audio or video
-    // until the remote description has been read, so there is nothing to match on
-    // yet. Kept here until then.
-    m_receivableVideoCodecs = receivable;
 
     gst_bin_add(GST_BIN(m_pipeline), videoSource);
 
@@ -400,8 +339,6 @@ void MediaSession::start(const QString &remoteOfferSdp, const MediaSession::Loca
 
     // Anything that fails before the sources are owned by a bin has to hand them
     // back, since start() takes ownership whatever happens.
-    m_videoMediaIndex = streams.videoMediaIndex;
-
     const auto abandon = [&]() {
         discard(streams.audioSource);
         discard(streams.videoSource);
@@ -440,8 +377,7 @@ void MediaSession::start(const QString &remoteOfferSdp, const MediaSession::Loca
         return;
     }
 
-    if (streams.videoSource
-        && !buildVideoSendBranch(streams.videoSource, streams.vp8PayloadType, streams.receivableVideoCodecs)) {
+    if (streams.videoSource && !buildVideoSendBranch(streams.videoSource, streams.vp8PayloadType)) {
         qCWarning(KITSI_MEDIA) << "Cannot start the call:" << "the camera branch could not be built";
         Q_EMIT startFailed(tr("The camera could not be connected to the call."));
         stop();
@@ -524,12 +460,6 @@ void MediaSession::start(const QString &remoteOfferSdp, const MediaSession::Loca
         [](GstPromise *promise, gpointer data) {
             auto *self = static_cast<MediaSession *>(data);
             gst_promise_unref(promise);
-
-            // The transceivers know what they are now, which is what makes it
-            // possible to say which video codecs we will accept. It has to happen
-            // before the answer is composed, because the answer is where that is
-            // written down.
-            self->offerEveryVideoCodec();
 
             GstPromise *answerPromise = gst_promise_new_with_change_func(
                 [](GstPromise *inner, gpointer innerData) {
@@ -1003,7 +933,13 @@ void MediaSession::attachReceiver(GstPad *pad)
 
 void MediaSession::deliverAnswer(const QString &sdp)
 {
-    qCDebug(KITSI_MEDIA) << "webrtcbin answered with" << sdp.count(QLatin1Char('\n')) << "lines";
+    // Which codecs the answer offers decides what anybody can send us, so it is
+    // worth stating rather than inferring from whether pictures turn up.
+    for (const QString &line : sdp.split(QLatin1Char('\n'))) {
+        if (line.startsWith(QLatin1String("m=video"))) {
+            qCDebug(KITSI_MEDIA).noquote() << "Answering with" << line.trimmed();
+        }
+    }
     Q_EMIT answerReady(sdp, m_audioSsrc, m_videoSsrc);
 }
 
@@ -1051,8 +987,6 @@ void MediaSession::stop()
     m_echoProbeReady = false;
     m_audioSsrc = 0;
     m_videoSsrc = 0;
-    m_videoMediaIndex = -1;
-    m_receivableVideoCodecs.clear();
 }
 
 void MediaSession::reportConnection()

@@ -763,20 +763,8 @@ void ConferenceController::answerOffer()
     streams.opusPayloadType = JingleSdp::payloadTypeFor(m_offer, QStringLiteral("opus"));
     streams.vp8PayloadType = JingleSdp::payloadTypeFor(m_offer, QStringLiteral("VP8"));
 
-    // Everything the conference offered for video, so somebody else's VP9 or H264
-    // reaches us instead of being dropped for matching no payload type.
-    for (const QString &codec : { QStringLiteral("VP8"), QStringLiteral("VP9"), QStringLiteral("H264") }) {
-        const int payload = JingleSdp::payloadTypeFor(m_offer, codec);
-        if (payload >= 0) {
-            streams.receivableVideoCodecs.append({ codec, payload });
-        }
-    }
-
-    streams.videoMediaIndex = static_cast<int>(m_offer.mids.indexOf(QStringLiteral("video")));
-
     qCDebug(KITSI_MEDIA) << "Answering session" << m_offer.sid << "with" << m_offer.mids << "opus payload"
-                         << streams.opusPayloadType << "vp8 payload" << streams.vp8PayloadType << "receiving"
-                         << streams.receivableVideoCodecs.size() << "video codecs";
+                         << streams.opusPayloadType << "vp8 payload" << streams.vp8PayloadType;
 
     // The camera is opened for the call whether or not it is muted, so that
     // unmuting later is a valve moving rather than a new session.
