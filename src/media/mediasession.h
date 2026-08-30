@@ -50,6 +50,8 @@ public:
          * arrive, match no payload type, and are dropped before anything sees them.
          */
         QList<QPair<QString, int>> receivableVideoCodecs;
+        /** Which media section carries video, counting from the top of the offer. */
+        int videoMediaIndex = -1;
     };
 
     explicit MediaSession(QObject *parent = nullptr);
@@ -148,7 +150,7 @@ private:
     bool buildVideoSendBranch(
         GstElement *videoSource, int vp8PayloadType, const QList<QPair<QString, int>> &receivable);
     /** Tells webrtcbin which video codecs we will accept, not merely which we send. */
-    void offerEveryVideoCodec(const QList<QPair<QString, int>> &codecs);
+    void offerEveryVideoCodec();
     /**
      * Builds the playback chain up front.
      *
@@ -204,6 +206,7 @@ private:
     bool m_videoMuted = false;
     /** What we will accept for video, applied once the transceivers know their kind. */
     QList<QPair<QString, int>> m_receivableVideoCodecs;
+    int m_videoMediaIndex = -1;
     quint32 m_audioSsrc = 0;
     quint32 m_videoSsrc = 0;
     QTimer *m_busTimer = nullptr;

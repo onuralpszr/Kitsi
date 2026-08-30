@@ -237,9 +237,9 @@ bool MediaSession::buildAudioSendBranch(GstElement *audioSource, int opusPayload
     return true;
 }
 
-void MediaSession::offerEveryVideoCodec(const QList<QPair<QString, int>> &codecs)
+void MediaSession::offerEveryVideoCodec()
 {
-    if (codecs.isEmpty()) {
+    if (m_receivableVideoCodecs.isEmpty()) {
         return;
     }
 
@@ -247,10 +247,9 @@ void MediaSession::offerEveryVideoCodec(const QList<QPair<QString, int>> &codecs
     // which decides what we can receive as well as what we send. Saying plainly
     // which codecs we will accept is what lets somebody else's VP9 reach us.
     //
-    // The transceiver is found by kind rather than by position: the index of the
-    // video one depends on the order the offer happened to put its media in, and
-    // setting video codecs on the audio transceiver fails quietly and looks exactly
-    // like success.
+    // The transceiver is found by which media section it belongs to. Its kind stays
+    // unknown for one built from a sink pad, so matching on that finds nothing and
+    // the preference is quietly never applied.
     GArray *transceivers = nullptr;
     g_signal_emit_by_name(m_webrtc, "get-transceivers", &transceivers);
     if (!transceivers) {
@@ -259,7 +258,7 @@ void MediaSession::offerEveryVideoCodec(const QList<QPair<QString, int>> &codecs
     }
 
     GstCaps *preferences = gst_caps_new_empty();
-    for (const auto &[name, payload] : codecs) {
+    for (const auto &[name, payload] : std::as_const(m_receivableVideoCodecs)) {
         gst_caps_append_structure(preferences,
             gst_structure_new("application/x-rtp", "media", G_TYPE_STRING, "video", "encoding-name", G_TYPE_STRING,
                 name.toUtf8().constData(), "clock-rate", G_TYPE_INT, 90000, "payload", G_TYPE_INT, payload, nullptr));
@@ -269,15 +268,21 @@ void MediaSession::offerEveryVideoCodec(const QList<QPair<QString, int>> &codecs
     for (guint i = 0; i < transceivers->len; ++i) {
         GstWebRTCRTPTransceiver *transceiver = g_array_index(transceivers, GstWebRTCRTPTransceiver *, i);
 
+        guint mline = 0;
         GstWebRTCKind kind = GST_WEBRTC_KIND_UNKNOWN;
-        g_object_get(transceiver, "kind", &kind, nullptr);
-        if (kind != GST_WEBRTC_KIND_VIDEO) {
+        g_object_get(transceiver, "mlineindex", &mline, "kind", &kind, nullptr);
+
+        const bool isVideo = kind == GST_WEBRTC_KIND_VIDEO
+            || (kind == GST_WEBRTC_KIND_UNKNOWN && m_videoMediaIndex >= 0
+                && mline == static_cast<guint>(m_videoMediaIndex));
+        if (!isVideo) {
             continue;
         }
 
         g_object_set(transceiver, "codec-preferences", preferences, nullptr);
         applied = true;
-        qCDebug(KITSI_MEDIA) << "Video transceiver" << i << "will accept" << codecs.size() << "codecs";
+        qCDebug(KITSI_MEDIA) << "Media section" << mline << "will accept" << m_receivableVideoCodecs.size()
+                             << "video codecs";
     }
 
     if (!applied) {
@@ -395,6 +400,8 @@ void MediaSession::start(const QString &remoteOfferSdp, const MediaSession::Loca
 
     // Anything that fails before the sources are owned by a bin has to hand them
     // back, since start() takes ownership whatever happens.
+    m_videoMediaIndex = streams.videoMediaIndex;
+
     const auto abandon = [&]() {
         discard(streams.audioSource);
         discard(streams.videoSource);
@@ -522,7 +529,7 @@ void MediaSession::start(const QString &remoteOfferSdp, const MediaSession::Loca
             // possible to say which video codecs we will accept. It has to happen
             // before the answer is composed, because the answer is where that is
             // written down.
-            self->offerEveryVideoCodec(self->m_receivableVideoCodecs);
+            self->offerEveryVideoCodec();
 
             GstPromise *answerPromise = gst_promise_new_with_change_func(
                 [](GstPromise *inner, gpointer innerData) {
@@ -1044,6 +1051,8 @@ void MediaSession::stop()
     m_echoProbeReady = false;
     m_audioSsrc = 0;
     m_videoSsrc = 0;
+    m_videoMediaIndex = -1;
+    m_receivableVideoCodecs.clear();
 }
 
 void MediaSession::reportConnection()

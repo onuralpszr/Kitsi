@@ -772,6 +772,8 @@ void ConferenceController::answerOffer()
         }
     }
 
+    streams.videoMediaIndex = static_cast<int>(m_offer.mids.indexOf(QStringLiteral("video")));
+
     qCDebug(KITSI_MEDIA) << "Answering session" << m_offer.sid << "with" << m_offer.mids << "opus payload"
                          << streams.opusPayloadType << "vp8 payload" << streams.vp8PayloadType << "receiving"
                          << streams.receivableVideoCodecs.size() << "video codecs";
