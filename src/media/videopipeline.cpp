@@ -50,6 +50,32 @@ bool VideoPipeline::run(GstElement *sink, GstElement *source)
     stop();
     m_lastFailure.clear();
 
+    // The camera is asked on its own, before anything is joined to it.
+    //
+    // A camera that will not open fails the state change of whatever it is part of,
+    // and the failure is not the end of it: the pipeline then puts its elements back
+    // as they were, which means stopping them, and stopping the decoder means
+    // waiting for the camera's own thread to let go of it. That thread is by then
+    // inside the sink, waiting to be told the picture may start. Neither can move,
+    // and since this thread carries every piece of media work in the program,
+    // nothing else happens again either, up to and including quitting.
+    //
+    // On its own the camera has nothing to wait on, so the same refusal is just a
+    // refusal, and it is found before there is anything to be caught in.
+    if (gst_element_set_state(source, GST_STATE_PAUSED) == GST_STATE_CHANGE_FAILURE) {
+        m_lastFailure = tr("The camera refused to start.");
+        qCWarning(KITSI_MEDIA) << "The camera refused to start on its own, so nothing is built around it";
+        gst_element_set_state(source, GST_STATE_NULL);
+        discardUnused(source);
+        discardUnused(sink);
+        return false;
+    }
+
+    // Put down again before it joins the pipeline, so the pipeline starts it rather
+    // than finding it already running: an element already producing while the ones
+    // around it are still being set up is the other half of the same trap.
+    gst_element_set_state(source, GST_STATE_NULL);
+
     GstElement *pipeline = gst_pipeline_new("preview");
     GstElement *convert = gst_element_factory_make("videoconvert", nullptr);
     GstElement *scale = gst_element_factory_make("videoscale", nullptr);

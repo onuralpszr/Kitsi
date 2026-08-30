@@ -482,6 +482,13 @@ void MediaSession::start(const QString &remoteOfferSdp, const MediaSession::Loca
         QMetaObject::invokeMethod(
             this, [this]() { Q_EMIT cameraFailed(tr("The camera is being used by another program.")); },
             Qt::QueuedConnection);
+    } else if (camera) {
+        // Put down again now that the question has been answered. Left running, it
+        // would be producing pictures while the elements around it are still being
+        // set up, and stopping a half built branch then means waiting on a thread
+        // that is waiting on the branch: the pipeline is started here instead, once
+        // everything is in place.
+        gst_element_set_state(camera, GST_STATE_NULL);
     }
 
     qCDebug(KITSI_MEDIA) << "Building the branch that sends our picture";
