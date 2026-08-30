@@ -72,17 +72,6 @@ bool VideoPipeline::run(GstElement *sink, GstElement *source)
         return false;
     }
 
-    // Same ordering as every other sink: READY first, on this thread, so it takes
-    // the context Qt already has.
-    if (gst_element_set_state(sink, GST_STATE_READY) == GST_STATE_CHANGE_FAILURE) {
-        m_lastFailure = tr("The video display could not be prepared.");
-        qCWarning(KITSI_MEDIA) << "The preview sink could not take Qt's OpenGL context";
-        gst_object_unref(pipeline);
-        discardUnused(source);
-        discardUnused(sink);
-        return false;
-    }
-
     gst_bin_add_many(GST_BIN(pipeline), source, convert, scale, upload, glconvert, sink, nullptr);
 
     if (!gst_element_link_many(source, convert, scale, upload, glconvert, sink, nullptr)) {
