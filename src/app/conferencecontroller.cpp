@@ -272,6 +272,11 @@ ConferenceController::ConferenceController(QObject *parent)
 
 ConferenceController::~ConferenceController()
 {
+    // Said plainly, because a log that simply stops leaves no way to tell somebody
+    // closing the window from the program falling over, and those want opposite
+    // answers from whoever reads it afterwards.
+    qCDebug(KITSI_MEDIA) << "Kitsi is closing";
+
     // On the way out, and only here, it is right to wait: the pipelines have to be
     // taken down on the thread that owns them, and that thread has to outlive it.
     QMetaObject::invokeMethod(m_media, &MediaSession::stop, Qt::BlockingQueuedConnection);
@@ -730,6 +735,7 @@ void ConferenceController::join()
 
 void ConferenceController::leave()
 {
+    qCDebug(KITSI_MEDIA) << "Leaving the call";
     m_inCall = false;
     stopMedia();
     m_conference->leave();
