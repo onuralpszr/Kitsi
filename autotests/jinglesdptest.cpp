@@ -190,6 +190,149 @@ private Q_SLOTS:
         QVERIFY(accept.contains(offer.bridgeSessionId));
     }
 
+    void readsBackTheStreamsWebrtcbinWillSend()
+    {
+        // An answer as webrtcbin writes it, with the retransmission pairing that
+        // tells the two video SSRCs apart.
+        const QString answer = QStringLiteral("v=0\r\n"
+                                              "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\n"
+                                              "a=mid:audio\r\n"
+                                              "a=ssrc:1111 cname:kitsicname\r\n"
+                                              "a=ssrc:1111 msid:kitsi-audio kitsi-audio-0\r\n"
+                                              "m=video 9 UDP/TLS/RTP/SAVPF 100 96\r\n"
+                                              "a=mid:video\r\n"
+                                              "a=ssrc-group:FID 2222 3333\r\n"
+                                              "a=ssrc:2222 cname:kitsicname\r\n"
+                                              "a=ssrc:3333 cname:kitsicname\r\n");
+
+        const JingleSdp::LocalSource audio = JingleSdp::localSourceFromAnswer(answer, QStringLiteral("audio"));
+        QCOMPARE(audio.ssrc, 1111u);
+        QCOMPARE(audio.rtxSsrc, 0u);
+        QCOMPARE(audio.cname, QStringLiteral("kitsicname"));
+        QCOMPARE(audio.msid, QStringLiteral("kitsi-audio kitsi-audio-0"));
+
+        const JingleSdp::LocalSource video = JingleSdp::localSourceFromAnswer(answer, QStringLiteral("video"));
+        // The pairing names the main stream first, and the second SSRC is the
+        // retransmission of it rather than a second camera.
+        QCOMPARE(video.ssrc, 2222u);
+        QCOMPARE(video.rtxSsrc, 3333u);
+        QCOMPARE(video.cname, QStringLiteral("kitsicname"));
+    }
+
+    void readsTrickledCandidatesBackOutOfATransportInfo()
+    {
+        const QString stanza
+            = QStringLiteral("<jingle xmlns='urn:xmpp:jingle:1' action='transport-info' sid='abc'>"
+                             "<content xmlns='urn:xmpp:jingle:1' name='video'>"
+                             "<transport xmlns='urn:xmpp:jingle:transports:ice-udp:1' ufrag='u' pwd='p'>"
+                             "<candidate foundation='1' component='1' protocol='udp' priority='2130706431' "
+                             "ip='192.0.2.9' port='10000' type='host' generation='0'/>"
+                             "</transport></content></jingle>");
+
+        QDomDocument document;
+        QVERIFY(document.setContent(stanza, QDomDocument::ParseOption::UseNamespaceProcessing));
+
+        const QStringList mids = { QStringLiteral("audio"), QStringLiteral("video") };
+        const auto candidates = JingleSdp::candidatesFromTransportInfo(document.documentElement(), mids);
+
+        QCOMPARE(candidates.size(), 1);
+        // webrtcbin wants the media section as an index, not as the name Jingle uses.
+        QCOMPARE(candidates.constFirst().first, 1);
+        // It also wants the attribute value on its own, without the SDP a= prefix.
+        QVERIFY(!candidates.constFirst().second.startsWith(QStringLiteral("a=")));
+        QVERIFY(candidates.constFirst().second.contains(QStringLiteral("192.0.2.9")));
+        QVERIFY(candidates.constFirst().second.contains(QStringLiteral("typ host")));
+    }
+
+    void ignoresCandidatesForContentTheOfferNeverMentioned()
+    {
+        const QString stanza
+            = QStringLiteral("<jingle xmlns='urn:xmpp:jingle:1' action='transport-info' sid='abc'>"
+                             "<content xmlns='urn:xmpp:jingle:1' name='data'>"
+                             "<transport xmlns='urn:xmpp:jingle:transports:ice-udp:1' ufrag='u' pwd='p'>"
+                             "<candidate foundation='1' component='1' protocol='udp' priority='1' "
+                             "ip='192.0.2.9' port='10000' type='host'/>"
+                             "</transport></content></jingle>");
+
+        QDomDocument document;
+        QVERIFY(document.setContent(stanza, QDomDocument::ParseOption::UseNamespaceProcessing));
+
+        // There is no index to give webrtcbin for a section it never offered, and
+        // guessing one would attach the candidate to the wrong stream.
+        QVERIFY(
+            JingleSdp::candidatesFromTransportInfo(document.documentElement(), { QStringLiteral("audio") }).isEmpty());
+    }
+
+    void foldsALaterStreamIntoTheOfferWeHold()
+    {
+        // A participant who turns their camera on after we joined is described by a
+        // source-add rather than in the session-initiate, which is exactly the case
+        // that used to leave their picture negotiated for nobody.
+        const QString sdp = QStringLiteral("v=0\r\n"
+                                           "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=mid:audio\r\n"
+                                           "m=video 9 UDP/TLS/RTP/SAVPF 100\r\na=mid:video\r\n");
+
+        const QString stanza
+            = QStringLiteral("<jingle xmlns='urn:xmpp:jingle:1' action='source-add' sid='abc'>"
+                             "<content name='video'>"
+                             "<description media='video' xmlns='urn:xmpp:jingle:apps:rtp:1'>"
+                             "<source name='abcd-v0' ssrc='828787650' xmlns='urn:xmpp:jingle:apps:rtp:ssma:0'>"
+                             "<parameter name='msid' value='abcd-video-0 track-0'/></source>"
+                             "<source name='abcd-v0' ssrc='3303460116' xmlns='urn:xmpp:jingle:apps:rtp:ssma:0'>"
+                             "<parameter name='msid' value='abcd-video-0 track-0'/></source>"
+                             "<ssrc-group semantics='FID' xmlns='urn:xmpp:jingle:apps:rtp:ssma:0'>"
+                             "<source ssrc='828787650'/><source ssrc='3303460116'/>"
+                             "</ssrc-group></description></content></jingle>");
+
+        QDomDocument document;
+        QVERIFY(document.setContent(stanza, QDomDocument::ParseOption::UseNamespaceProcessing));
+
+        QString error;
+        const QString updated = JingleSdp::withUpdatedSources(sdp, document.documentElement(), true, &error);
+        QVERIFY2(!updated.isEmpty(), qPrintable(error));
+
+        QVERIFY(updated.contains(QStringLiteral("a=ssrc:828787650 msid:abcd-video-0 track-0")));
+        QVERIFY(updated.contains(QStringLiteral("a=ssrc-group:FID 828787650 3303460116")));
+
+        // The streams belong to the video section, and nothing may land in audio.
+        const QList<JingleSdp::MediaSection> sections = JingleSdp::parseSdp(updated);
+        QCOMPARE(sections.size(), 2);
+        for (const JingleSdp::MediaSection &section : sections) {
+            const bool mentionsTheStream = section.attributes.filter(QStringLiteral("828787650")).size() > 0;
+            QCOMPARE(mentionsTheStream, section.mid == QLatin1String("video"));
+        }
+    }
+
+    void takesAStreamBackOutAgain()
+    {
+        const QString sdp = QStringLiteral("v=0\r\n"
+                                           "m=video 9 UDP/TLS/RTP/SAVPF 100\r\na=mid:video\r\n"
+                                           "a=ssrc-group:FID 111 222\r\n"
+                                           "a=ssrc:111 msid:gone track\r\n"
+                                           "a=ssrc:222 msid:gone track\r\n"
+                                           "a=ssrc:333 msid:staying track\r\n");
+
+        const QString stanza = QStringLiteral("<jingle xmlns='urn:xmpp:jingle:1' action='source-remove' sid='abc'>"
+                                              "<content name='video'>"
+                                              "<description media='video' xmlns='urn:xmpp:jingle:apps:rtp:1'>"
+                                              "<source ssrc='111' xmlns='urn:xmpp:jingle:apps:rtp:ssma:0'/>"
+                                              "<source ssrc='222' xmlns='urn:xmpp:jingle:apps:rtp:ssma:0'/>"
+                                              "</description></content></jingle>");
+
+        QDomDocument document;
+        QVERIFY(document.setContent(stanza, QDomDocument::ParseOption::UseNamespaceProcessing));
+
+        const QString updated = JingleSdp::withUpdatedSources(sdp, document.documentElement(), false);
+        QVERIFY(!updated.isEmpty());
+
+        // The departing streams go, including the pairing that named them, and
+        // everyone still in the call stays.
+        QVERIFY(!updated.contains(QStringLiteral("a=ssrc:111 ")));
+        QVERIFY(!updated.contains(QStringLiteral("a=ssrc:222 ")));
+        QVERIFY(!updated.contains(QStringLiteral("a=ssrc-group:FID")));
+        QVERIFY(updated.contains(QStringLiteral("a=ssrc:333 msid:staying track")));
+    }
+
     void inheritsSessionLevelIceCredentials()
     {
         // Some answers put ice-ufrag once at session level instead of per section.

@@ -5,6 +5,7 @@
 
 #include <QDomElement>
 #include <QHash>
+#include <QList>
 #include <QString>
 #include <QStringList>
 
@@ -65,6 +66,16 @@ struct LocalSource
 };
 
 /**
+ * Reads back the stream webrtcbin decided to send for @p mediaType.
+ *
+ * The SSRC, its retransmission partner and the cname are all chosen by webrtcbin
+ * while it builds the answer, and Jitsi wants them repeated to it in the accept.
+ * The source name is left blank, since only the conference knows the endpoint id
+ * it belongs to.
+ */
+LocalSource localSourceFromAnswer(const QString &answerSdp, const QString &mediaType);
+
+/**
  * Builds the session-accept body from webrtcbin's answer.
  *
  * We are always the responder, so the DTLS role is forced to active regardless of
@@ -72,6 +83,30 @@ struct LocalSource
  */
 QString acceptFromSdp(
     const QString &answerSdp, const Offer &offer, const QList<LocalSource> &localSources, QString *error = nullptr);
+
+/**
+ * Folds a source-add or source-remove into an offer we already hold.
+ *
+ * Participants who turn a camera on after we joined are not described in the
+ * session-initiate: the focus sends their streams afterwards as a delta. Applying
+ * it to the offer and handing that back to webrtcbin is what makes their picture
+ * arrive; ignoring it means their video is negotiated for nobody.
+ *
+ * Returns the updated SDP, or an empty string when there was nothing to change.
+ */
+QString withUpdatedSources(const QString &sdp, const QDomElement &jingle, bool adding, QString *error = nullptr);
+
+/** The sources a Jingle stanza describes, so the bridge can be told what we want. */
+QHash<quint32, SourceOwner> sourcesFromJingle(const QDomElement &jingle);
+
+/**
+ * Reads the candidates the focus trickled to us out of a transport-info.
+ *
+ * Each is paired with the index of the media section it belongs to, which is what
+ * webrtcbin wants rather than the content name Jingle uses. @p mids is the offer's
+ * content order, so a name can be turned back into an index.
+ */
+QList<QPair<int, QString>> candidatesFromTransportInfo(const QDomElement &jingle, const QStringList &mids);
 
 /**
  * Builds a transport-info stanza for one trickled candidate.

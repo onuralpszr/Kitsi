@@ -268,13 +268,27 @@ Offer offerFromJingle(const QDomElement &jingle, QString *error)
             }
             offer.sources.insert(ssrc, owner);
 
+            bool hasCname = false;
             for (const QDomElement &parameter : childrenNamed(source, "parameter")) {
                 const QString name = parameter.attribute(QStringLiteral("name"));
                 const QString value = parameter.attribute(QStringLiteral("value"));
                 if (name.isEmpty()) {
                     continue;
                 }
+                hasCname = hasCname || name == QLatin1String("cname");
                 lines << QStringLiteral("a=ssrc:%1 %2:%3").arg(QString::number(ssrc), name, value);
+            }
+
+            // Jitsi describes other people's streams with an msid and nothing else,
+            // but the canonical name is what binds an SSRC to a stream everywhere
+            // else in WebRTC, and without one webrtcbin accepts the packets and then
+            // has nowhere to put them. One derived from the owner is stable and
+            // unique, which is all it has to be.
+            if (!hasCname) {
+                const QString cname = owner.endpointId.isEmpty()
+                    ? (owner.sourceName.isEmpty() ? QString::number(ssrc) : owner.sourceName)
+                    : owner.endpointId;
+                lines << QStringLiteral("a=ssrc:%1 cname:%2").arg(QString::number(ssrc), cname);
             }
         }
 
@@ -569,6 +583,220 @@ QString acceptFromSdp(
     return jingle;
 }
 
+QHash<quint32, SourceOwner> sourcesFromJingle(const QDomElement &jingle)
+{
+    QHash<quint32, SourceOwner> sources;
+
+    for (const QDomElement &content : childrenNamed(jingle, "content")) {
+        const QDomElement description = content.firstChildElement(QStringLiteral("description"));
+        if (description.isNull()) {
+            continue;
+        }
+
+        for (const QDomElement &source : childrenNamed(description, "source")) {
+            if (source.namespaceURI() != QLatin1String(SsmaNs)) {
+                continue;
+            }
+
+            bool ok = false;
+            const quint32 ssrc = source.attribute(QStringLiteral("ssrc")).toUInt(&ok);
+            if (!ok) {
+                continue;
+            }
+
+            SourceOwner owner;
+            owner.sourceName = source.attribute(QStringLiteral("name"));
+            owner.videoType = source.attribute(QStringLiteral("videoType"));
+            const QDomElement info = source.firstChildElement(QStringLiteral("ssrc-info"));
+            if (!info.isNull() && info.namespaceURI() == QLatin1String(JitMeetNs)) {
+                owner.endpointId = info.attribute(QStringLiteral("owner"));
+            }
+            sources.insert(ssrc, owner);
+        }
+    }
+
+    return sources;
+}
+
+QString withUpdatedSources(const QString &sdp, const QDomElement &jingle, bool adding, QString *error)
+{
+    const auto fail = [error](const QString &message) {
+        if (error) {
+            *error = message;
+        }
+        return QString();
+    };
+
+    if (jingle.isNull() || jingle.namespaceURI() != QLatin1String(JingleNs)) {
+        return fail(QStringLiteral("This is not a Jingle element"));
+    }
+
+    // Collect what to add or take away, keyed by the media section it belongs to.
+    QHash<QString, QStringList> additions;
+    QHash<QString, QList<quint32>> removals;
+
+    for (const QDomElement &content : childrenNamed(jingle, "content")) {
+        const QString mid = content.attribute(QStringLiteral("name"));
+        const QDomElement description = content.firstChildElement(QStringLiteral("description"));
+        if (mid.isEmpty() || description.isNull()) {
+            continue;
+        }
+
+        QStringList lines;
+
+        // Retransmission pairings are declared before the streams they pair up.
+        for (const QDomElement &group : childrenNamed(description, "ssrc-group")) {
+            if (group.namespaceURI() != QLatin1String(SsmaNs)) {
+                continue;
+            }
+            QStringList ssrcs;
+            for (const QDomElement &source : childrenNamed(group, "source")) {
+                ssrcs.append(source.attribute(QStringLiteral("ssrc")));
+            }
+            if (!ssrcs.isEmpty()) {
+                lines << QStringLiteral("a=ssrc-group:%1 %2")
+                             .arg(group.attribute(QStringLiteral("semantics")), ssrcs.join(QLatin1Char(' ')));
+            }
+        }
+
+        for (const QDomElement &source : childrenNamed(description, "source")) {
+            if (source.namespaceURI() != QLatin1String(SsmaNs)) {
+                continue;
+            }
+
+            bool ok = false;
+            const quint32 ssrc = source.attribute(QStringLiteral("ssrc")).toUInt(&ok);
+            if (!ok) {
+                continue;
+            }
+
+            if (!adding) {
+                removals[mid].append(ssrc);
+                continue;
+            }
+
+            bool hasCname = false;
+            for (const QDomElement &parameter : childrenNamed(source, "parameter")) {
+                const QString name = parameter.attribute(QStringLiteral("name"));
+                if (name.isEmpty()) {
+                    continue;
+                }
+                hasCname = hasCname || name == QLatin1String("cname");
+                lines << QStringLiteral("a=ssrc:%1 %2:%3")
+                             .arg(QString::number(ssrc), name, parameter.attribute(QStringLiteral("value")));
+            }
+
+            // Same reasoning as the initial offer: a stream with no canonical name
+            // is a stream webrtcbin will not build a receiver for.
+            if (!hasCname) {
+                const QDomElement info = source.firstChildElement(QStringLiteral("ssrc-info"));
+                QString cname = info.attribute(QStringLiteral("owner"));
+                if (cname.isEmpty()) {
+                    cname = source.attribute(QStringLiteral("name"));
+                }
+                if (cname.isEmpty()) {
+                    cname = QString::number(ssrc);
+                }
+                lines << QStringLiteral("a=ssrc:%1 cname:%2").arg(QString::number(ssrc), cname);
+            }
+        }
+
+        if (adding && !lines.isEmpty()) {
+            additions[mid] += lines;
+        }
+    }
+
+    if (additions.isEmpty() && removals.isEmpty()) {
+        return fail(QStringLiteral("The stanza named no sources"));
+    }
+
+    // Walk the SDP a line at a time, tracking which section we are inside.
+    const QStringList existing = sdp.split(QRegularExpression(QStringLiteral("\r\n|\n")), Qt::SkipEmptyParts);
+    QStringList result;
+    QString mid;
+    bool changed = false;
+
+    const auto flushInto = [&](const QString &section) {
+        const QStringList pending = additions.take(section);
+        for (const QString &line : pending) {
+            if (!result.contains(line)) {
+                result << line;
+                changed = true;
+            }
+        }
+    };
+
+    for (const QString &line : existing) {
+        if (line.startsWith(QLatin1String("m="))) {
+            flushInto(mid);
+            mid.clear();
+        }
+
+        if (line.startsWith(QLatin1String("a=mid:"))) {
+            mid = line.mid(6);
+        }
+
+        if (!mid.isEmpty() && removals.contains(mid)) {
+            bool drop = false;
+            for (const quint32 ssrc : std::as_const(removals[mid])) {
+                const QString number = QString::number(ssrc);
+                if (line.startsWith(QStringLiteral("a=ssrc:%1 ").arg(number))
+                    || (line.startsWith(QLatin1String("a=ssrc-group:"))
+                        && line.split(QLatin1Char(' ')).contains(number))) {
+                    drop = true;
+                    break;
+                }
+            }
+            if (drop) {
+                changed = true;
+                continue;
+            }
+        }
+
+        result << line;
+    }
+
+    flushInto(mid);
+
+    if (!changed) {
+        return fail(QStringLiteral("The stanza changed nothing"));
+    }
+
+    return result.join(QStringLiteral("\r\n")) % QStringLiteral("\r\n");
+}
+
+QList<QPair<int, QString>> candidatesFromTransportInfo(const QDomElement &jingle, const QStringList &mids)
+{
+    QList<QPair<int, QString>> result;
+
+    if (jingle.isNull() || jingle.namespaceURI() != QLatin1String(JingleNs)) {
+        return result;
+    }
+
+    for (const QDomElement &content : childrenNamed(jingle, "content")) {
+        const int index = mids.indexOf(content.attribute(QStringLiteral("name")));
+        if (index < 0) {
+            continue;
+        }
+
+        const QDomElement transport = content.firstChildElement(QStringLiteral("transport"));
+        if (transport.isNull() || transport.namespaceURI() != QLatin1String(IceNs)) {
+            continue;
+        }
+
+        for (const QDomElement &candidate : childrenNamed(transport, "candidate")) {
+            // webrtcbin wants the attribute without the a= that SDP would carry.
+            QString line = candidateLine(candidate);
+            if (line.startsWith(QLatin1String("a="))) {
+                line = line.mid(2);
+            }
+            result.append({ index, line });
+        }
+    }
+
+    return result;
+}
+
 QString transportInfoFromCandidate(
     const QString &sid, const QString &mid, const QString &ufrag, const QString &pwd, const QString &candidate)
 {
@@ -597,6 +825,69 @@ int payloadTypeFor(const Offer &offer, const QString &codecName)
         }
     }
     return -1;
+}
+
+LocalSource localSourceFromAnswer(const QString &answerSdp, const QString &mediaType)
+{
+    LocalSource source;
+    source.mediaType = mediaType;
+
+    const QList<MediaSection> sections = parseSdp(answerSdp);
+    for (const MediaSection &section : sections) {
+        if (section.type != mediaType) {
+            continue;
+        }
+
+        for (const QString &attribute : section.attributes) {
+            // The retransmission pairing names both SSRCs, primary first, so it is
+            // the most reliable way to tell them apart.
+            if (attribute.startsWith(QLatin1String("a=ssrc-group:FID "))) {
+                const QStringList parts = attribute.mid(17).split(QLatin1Char(' '), Qt::SkipEmptyParts);
+                if (parts.size() >= 2) {
+                    source.ssrc = parts.at(0).toUInt();
+                    source.rtxSsrc = parts.at(1).toUInt();
+                }
+                continue;
+            }
+
+            if (!attribute.startsWith(QLatin1String("a=ssrc:"))) {
+                continue;
+            }
+
+            const QString value = attribute.mid(7);
+            const int space = value.indexOf(QLatin1Char(' '));
+            if (space <= 0) {
+                continue;
+            }
+
+            const quint32 ssrc = value.left(space).toUInt();
+            if (source.ssrc == 0) {
+                source.ssrc = ssrc;
+            }
+            // Attributes of the retransmission stream repeat the same values, so
+            // only the primary SSRC's are worth reading.
+            if (ssrc != source.ssrc) {
+                continue;
+            }
+
+            const QString attributeValue = value.mid(space + 1);
+            const int colon = attributeValue.indexOf(QLatin1Char(':'));
+            if (colon <= 0) {
+                continue;
+            }
+
+            const QString key = attributeValue.left(colon);
+            if (key == QLatin1String("cname")) {
+                source.cname = attributeValue.mid(colon + 1);
+            } else if (key == QLatin1String("msid")) {
+                source.msid = attributeValue.mid(colon + 1);
+            }
+        }
+
+        break;
+    }
+
+    return source;
 }
 
 QList<MediaSection> parseSdp(const QString &sdp)
