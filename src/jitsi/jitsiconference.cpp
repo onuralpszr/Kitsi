@@ -312,6 +312,14 @@ QString JitsiConference::presenceStanza() const
 
     // Jitsi calls these commands, but on the wire they are simply presence
     // children, and the web client reads them straight back out of it.
+    //
+    // The codec list is a promise, not a wish. Everybody else drops any codec that
+    // is missing from somebody's list and encodes what is left, so naming VP9 here
+    // has the others send VP9. We cannot promise that: webrtcbin decides an answer
+    // from the caps already flowing through the pad that sends our camera, so once
+    // the first frame is encoded the answer offers VP8 and nothing else, and every
+    // VP9 camera in the room is then dropped by the bridge before it reaches us.
+    // Asking for VP8 alone is the honest list and it is the same list every time.
     QString identity;
     if (!m_email.isEmpty()) {
         identity += QStringLiteral("<email>%1</email>").arg(XmppClient::escape(m_email));
@@ -326,7 +334,7 @@ QString JitsiConference::presenceStanza() const
                           "<nick xmlns='http://jabber.org/protocol/nick'>%7</nick>"
                           "<stats-id>Kitsi</stats-id>"
                           "<jitsi_participant_codecType>vp8</jitsi_participant_codecType>"
-                          "<jitsi_participant_codecList>vp8,vp9</jitsi_participant_codecList>"
+                          "<jitsi_participant_codecList>vp8</jitsi_participant_codecList>"
                           "<audiomuted>%8</audiomuted>"
                           "<videomuted>%9</videomuted>"
                           "<SourceInfo>%10</SourceInfo>"
