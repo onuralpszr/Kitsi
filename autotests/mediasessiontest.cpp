@@ -35,6 +35,26 @@ private:
         return JingleSdp::offerFromJingle(document.documentElement());
     }
 
+    /** Stand in sources, so the test needs neither a microphone nor a camera. */
+    static MediaSession::LocalStreams capturedStreams(const JingleSdp::Offer &offer)
+    {
+        MediaSession::LocalStreams streams;
+
+        streams.audioSource = gst_element_factory_make("audiotestsrc", nullptr);
+        streams.opusPayloadType = JingleSdp::payloadTypeFor(offer, QStringLiteral("opus"));
+        streams.videoSource = gst_element_factory_make("videotestsrc", nullptr);
+        streams.vp8PayloadType = JingleSdp::payloadTypeFor(offer, QStringLiteral("VP8"));
+
+        if (streams.audioSource) {
+            g_object_set(streams.audioSource, "is-live", TRUE, nullptr);
+        }
+        if (streams.videoSource) {
+            g_object_set(streams.videoSource, "is-live", TRUE, nullptr);
+        }
+
+        return streams;
+    }
+
 private Q_SLOTS:
     void initTestCase()
     {
@@ -42,7 +62,8 @@ private Q_SLOTS:
 
         // Without these the session cannot be built at all, so say so plainly
         // rather than failing later with something cryptic.
-        for (const char *name : { "webrtcbin", "opusenc", "rtpopuspay", "audiotestsrc" }) {
+        for (const char *name : { "webrtcbin", "opusenc", "rtpopuspay", "audiotestsrc", "vp8enc", "rtpvp8pay",
+                 "videotestsrc", "valve", "tee" }) {
             GstElement *element = gst_element_factory_make(name, nullptr);
             QVERIFY2(element, qPrintable(QStringLiteral("missing GStreamer element %1").arg(QLatin1String(name))));
             gst_object_unref(element);
@@ -58,11 +79,7 @@ private Q_SLOTS:
         QSignalSpy answers(&session, &MediaSession::answerReady);
         QSignalSpy failures(&session, &MediaSession::errorOccurred);
 
-        GstElement *source = gst_element_factory_make("audiotestsrc", nullptr);
-        QVERIFY(source);
-        g_object_set(source, "is-live", TRUE, nullptr);
-
-        QVERIFY(session.start(offer.sdp, source, 111));
+        session.start(offer.sdp, capturedStreams(offer));
         QVERIFY2(answers.wait(15000),
             failures.isEmpty() ? "webrtcbin never produced an answer"
                                : qPrintable(failures.constFirst().constFirst().toString()));
@@ -81,6 +98,9 @@ private Q_SLOTS:
         // Opus has to keep the payload number the focus asked for. GStreamer spells
         // the name in upper case, which SDP allows.
         QVERIFY(answer.contains(QStringLiteral("a=rtpmap:111 OPUS/48000/2")));
+        QVERIFY(answer.contains(QStringLiteral("a=rtpmap:100 VP8/90000")));
+        // Both directions have to be offered, or the bridge has nothing to forward.
+        QVERIFY(answer.contains(QStringLiteral("a=sendrecv")));
         // We answer, so we are the DTLS client and must never say actpass.
         QVERIFY(answer.contains(QStringLiteral("a=setup:active")));
         QVERIFY(!answer.contains(QStringLiteral("a=setup:actpass")));
@@ -96,21 +116,30 @@ private Q_SLOTS:
         MediaSession session;
         QSignalSpy answers(&session, &MediaSession::answerReady);
 
-        GstElement *source = gst_element_factory_make("audiotestsrc", nullptr);
-        g_object_set(source, "is-live", TRUE, nullptr);
-        QVERIFY(session.start(offer.sdp, source, 111));
+        session.start(offer.sdp, capturedStreams(offer));
         QVERIFY(answers.wait(15000));
 
-        const QString answer = answers.constFirst().constFirst().toString();
+        const QList<QVariant> reported = answers.constFirst();
+        const QString answer = reported.at(0).toString();
+        // The SSRCs travel with the answer, since reading them back afterwards
+        // would be a race across the media thread.
+        const quint32 reportedAudioSsrc = reported.at(1).value<quint32>();
+        const quint32 reportedVideoSsrc = reported.at(2).value<quint32>();
 
-        JingleSdp::LocalSource audio;
-        audio.ssrc = session.audioSsrc() != 0 ? session.audioSsrc() : 123456789;
+        // What we tell the focus we are sending has to be what webrtcbin actually
+        // put in the answer, so it is read back out rather than made up here.
+        JingleSdp::LocalSource audio = JingleSdp::localSourceFromAnswer(answer, QStringLiteral("audio"));
+        audio.ssrc = reportedAudioSsrc;
         audio.name = QStringLiteral("kitsi001-a0");
-        audio.mediaType = QStringLiteral("audio");
-        audio.cname = QStringLiteral("kitsi");
+        QVERIFY(audio.ssrc != 0);
+
+        JingleSdp::LocalSource video = JingleSdp::localSourceFromAnswer(answer, QStringLiteral("video"));
+        video.ssrc = reportedVideoSsrc;
+        video.name = QStringLiteral("kitsi001-v0");
+        QVERIFY(video.ssrc != 0);
 
         QString error;
-        const QString accept = JingleSdp::acceptFromSdp(answer, offer, { audio }, &error);
+        const QString accept = JingleSdp::acceptFromSdp(answer, offer, { audio, video }, &error);
         QVERIFY2(!accept.isEmpty(), qPrintable(error));
 
         QDomDocument document;
@@ -120,6 +149,9 @@ private Q_SLOTS:
         QCOMPARE(document.documentElement().attribute(QStringLiteral("action")), QStringLiteral("session-accept"));
         QVERIFY(accept.contains(QStringLiteral("setup='active'")));
         QVERIFY(accept.contains(QStringLiteral("name='kitsi001-a0'")));
+        QVERIFY(accept.contains(QStringLiteral("name='kitsi001-v0'")));
+        QVERIFY(accept.contains(QStringLiteral("ssrc='%1'").arg(audio.ssrc)));
+        QVERIFY(accept.contains(QStringLiteral("ssrc='%1'").arg(video.ssrc)));
         // The codec name must go back in the offer's own spelling.
         QVERIFY(accept.contains(QStringLiteral("name='opus'")));
         QVERIFY(!accept.contains(QStringLiteral("name='OPUS'")));
@@ -130,9 +162,9 @@ private Q_SLOTS:
     void reportsWhenTheOfferIsUnreadable()
     {
         MediaSession session;
-        QSignalSpy failures(&session, &MediaSession::errorOccurred);
+        QSignalSpy failures(&session, &MediaSession::startFailed);
 
-        QVERIFY(!session.start(QStringLiteral("this is not sdp"), nullptr, 111));
+        session.start(QStringLiteral("this is not sdp"), MediaSession::LocalStreams());
         QCOMPARE(failures.count(), 1);
     }
 };

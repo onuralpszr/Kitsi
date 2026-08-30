@@ -4,17 +4,23 @@
 #pragma once
 
 #include <QObject>
+#include <QString>
 
 #include <gst/gst.h>
 
-class QQuickItem;
 class QTimer;
+
+Q_DECLARE_METATYPE(GstElement *)
 
 /**
  * A GStreamer pipeline that renders into a QML item through qml6glsink.
  *
- * Today this drives the local camera preview. The conference video path reuses the
- * same sink attachment, so only the source end changes.
+ * This lives on the media thread and is driven by queued calls, never directly.
+ * Changing the state of a pipeline blocks until every element agrees, and a
+ * qml6glsink cannot agree until Qt's render thread has given it a context, which
+ * that thread will not do while the interface thread is blocked waiting. Asking
+ * for a state change from the interface thread is therefore a deadlock waiting for
+ * the wrong moment, so nothing here is called from it.
  */
 class VideoPipeline : public QObject
 {
@@ -24,25 +30,31 @@ public:
     explicit VideoPipeline(QObject *parent = nullptr);
     ~VideoPipeline() override;
 
+public Q_SLOTS:
     /**
-     * Shows @p source in @p videoItem. Takes ownership of @p source, which must be
-     * an unparented capture element. Returns false and reports on failure.
+     * Draws @p source into @p sink, reporting the outcome by signal.
+     *
+     * Takes ownership of both. The sink arrives already built and in READY: it
+     * borrows Qt's OpenGL context, which only the thread owning the scene graph can
+     * hand it, so it cannot be made here.
      */
-    bool startCapture(QQuickItem *videoItem, GstElement *source);
-
-    /** Shows a test pattern, used when there is no camera to show. */
-    bool startTestPattern(QQuickItem *videoItem);
+    void startCapture(GstElement *sink, GstElement *source);
 
     void stop();
-    bool isRunning() const;
 
 Q_SIGNALS:
+    /** The picture is on its way. */
+    void started();
+    /** Nothing will be shown, and why. */
+    void failed(const QString &reason);
     void errorOccurred(const QString &message);
 
 private:
-    bool run(QQuickItem *videoItem, GstElement *source);
+    bool run(GstElement *sink, GstElement *source);
     void drainBus();
 
+    /** Why the last attempt failed, so the interface can say something useful. */
+    QString m_lastFailure;
     GstElement *m_pipeline = nullptr;
     QTimer *m_busTimer = nullptr;
 };

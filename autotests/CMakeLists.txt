@@ -16,6 +16,11 @@ target_link_libraries(colibrichanneltest PRIVATE kitsicore Qt6::Test)
 add_test(NAME colibrichanneltest COMMAND colibrichanneltest)
 ecm_mark_as_test(colibrichanneltest)
 
+add_executable(camerasourcetest camerasourcetest.cpp)
+target_link_libraries(camerasourcetest PRIVATE kitsicore Qt6::Test)
+add_test(NAME camerasourcetest COMMAND camerasourcetest)
+ecm_mark_as_test(camerasourcetest)
+
 add_executable(mediasessiontest mediasessiontest.cpp)
 target_link_libraries(mediasessiontest PRIVATE kitsicore Qt6::Test)
 add_test(NAME mediasessiontest COMMAND mediasessiontest)

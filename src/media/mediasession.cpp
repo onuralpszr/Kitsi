@@ -3,9 +3,11 @@
 
 #include "mediasession.h"
 
+#include <QRandomGenerator>
 #include <QTimer>
 
 #include <gst/sdp/sdp.h>
+#include <gst/video/video.h>
 
 #include <gst/webrtc/webrtc.h>
 
@@ -13,25 +15,84 @@
 
 namespace {
 
-/** Reads the SSRC out of an a=ssrc line for the given media section. */
-quint32 firstSsrcFor(GstSDPMessage *message, const char *media)
+/**
+ * What a camera is allowed to cost the network.
+ *
+ * Jitsi's bridge forwards whatever we send, so restraint has to come from this end.
+ */
+constexpr int VideoBitrate = 700000;
+
+/**
+ * The picture we encode, which is not the picture we capture.
+ *
+ * There is no hardware VP8 encoder to be had, and encoding 720p thirty times a
+ * second in software costs most of a core and still cannot keep up. The far side
+ * gets 360p, which is what the web client sends most of the time anyway, and the
+ * camera stays at its own resolution for the picture of yourself.
+ */
+constexpr int EncodedWidth = 640;
+constexpr int EncodedHeight = 360;
+
+/** How far apart keyframes may be, in frames. Roughly three seconds at 30 fps. */
+constexpr int KeyframeDistance = 90;
+
+/**
+ * How hard the encoder is allowed to think, from 0 to 16.
+ *
+ * Higher is faster and coarser. In a call a frame that arrives late is worse than a
+ * frame that arrives soft, so this sits well towards the fast end.
+ */
+constexpr int EncoderSpeed = 8;
+
+/**
+ * Picks an SSRC for a stream we are about to send.
+ *
+ * Left alone webrtcbin invents one and keeps it to itself, but Jitsi has to be told
+ * in the session-accept which SSRCs belong to us, so we choose them instead.
+ */
+quint32 newSsrc() { return QRandomGenerator::global()->bounded(1u << 16, ~0u); }
+
+/** Frees an element that was made but never added to a bin. */
+void discard(GstElement *element)
 {
-    for (guint i = 0; i < gst_sdp_message_medias_len(message); ++i) {
-        const GstSDPMedia *section = gst_sdp_message_get_media(message, i);
-        if (g_strcmp0(gst_sdp_media_get_media(section), media) != 0) {
-            continue;
-        }
-        for (guint a = 0; a < gst_sdp_media_attributes_len(section); ++a) {
-            const GstSDPAttribute *attribute = gst_sdp_media_get_attribute(section, a);
-            if (g_strcmp0(attribute->key, "ssrc") != 0 || !attribute->value) {
-                continue;
-            }
-            return static_cast<quint32>(g_ascii_strtoull(attribute->value, nullptr, 10));
-        }
+    if (element) {
+        gst_object_unref(element);
     }
-    return 0;
 }
 
+/**
+ * Lets go of a video sink, wherever it currently lives.
+ *
+ * Adding an element to a bin hands the bin the reference, so a sink that made it
+ * into the pipeline has to be removed rather than unreferenced, and one that never
+ * got that far is the other way round.
+ */
+void releaseSink(GstElement *sink, GstElement *pipeline)
+{
+    if (!sink) {
+        return;
+    }
+
+    gst_element_set_state(sink, GST_STATE_NULL);
+    if (pipeline && GST_OBJECT_PARENT(sink) == GST_OBJECT(pipeline)) {
+        gst_bin_remove(GST_BIN(pipeline), sink);
+    } else {
+        gst_object_unref(sink);
+    }
+}
+
+/** Whether a pad currently carries video, judged by its caps. */
+bool padCarriesVideo(GstPad *pad)
+{
+    GstCaps *caps = gst_pad_get_current_caps(pad);
+    if (!caps) {
+        return false;
+    }
+    const GstStructure *structure = gst_caps_get_structure(caps, 0);
+    const bool video = structure && g_str_has_prefix(gst_structure_get_name(structure), "video/");
+    gst_caps_unref(caps);
+    return video;
+}
 }
 
 MediaSession::MediaSession(QObject *parent)
@@ -46,10 +107,6 @@ MediaSession::MediaSession(QObject *parent)
 }
 
 MediaSession::~MediaSession() { stop(); }
-
-bool MediaSession::isRunning() const { return m_pipeline != nullptr; }
-
-quint32 MediaSession::audioSsrc() const { return m_audioSsrc; }
 
 bool MediaSession::buildPlaybackChain()
 {
@@ -68,7 +125,21 @@ bool MediaSession::buildPlaybackChain()
         return false;
     }
 
+    // An aggregator with no inputs has nothing to pace itself against, and spins as
+    // fast as the machine will let it: before anyone else has joined, that is a
+    // whole core burnt on mixing nothing. A silent live input gives it a clock to
+    // follow, and costs nothing once real participants arrive.
+    GstElement *silence = gst_element_factory_make("audiotestsrc", nullptr);
+    if (silence) {
+        g_object_set(silence, "wave", 4 /* silence */, "is-live", TRUE, nullptr);
+        gst_bin_add(GST_BIN(m_pipeline), silence);
+    }
+
     gst_bin_add_many(GST_BIN(m_pipeline), m_mixer, convert, resample, sink, nullptr);
+
+    if (silence && !gst_element_link(silence, m_mixer)) {
+        qCWarning(KITSI_MEDIA) << "Could not give the mixer something to keep time with";
+    }
 
     bool linked = false;
     if (probe) {
@@ -94,19 +165,24 @@ bool MediaSession::buildPlaybackChain()
     return true;
 }
 
-bool MediaSession::buildSendBranch(GstElement *audioSource, int opusPayloadType)
+bool MediaSession::buildAudioSendBranch(GstElement *audioSource, int opusPayloadType)
 {
+    // The source goes into the pipeline first, so that a failure further down is
+    // cleaned up by tearing the pipeline down rather than needing its own undo.
+    gst_bin_add(GST_BIN(m_pipeline), audioSource);
+
     GstElement *queue = gst_element_factory_make("queue", nullptr);
     GstElement *convert = gst_element_factory_make("audioconvert", nullptr);
     GstElement *resample = gst_element_factory_make("audioresample", nullptr);
     // The noise suppressor only works paired with the echo probe in the playback
     // chain, and refuses to start without it, so skip it if that is not there.
     GstElement *dsp = m_echoProbeReady ? gst_element_factory_make("webrtcdsp", nullptr) : nullptr;
+    GstElement *valve = gst_element_factory_make("valve", nullptr);
     GstElement *encoder = gst_element_factory_make("opusenc", nullptr);
     GstElement *payloader = gst_element_factory_make("rtpopuspay", nullptr);
     GstElement *caps = gst_element_factory_make("capsfilter", nullptr);
 
-    if (!queue || !convert || !resample || !encoder || !payloader || !caps) {
+    if (!queue || !convert || !resample || !valve || !encoder || !payloader || !caps) {
         qCWarning(KITSI_MEDIA) << "An audio element needed to send is missing";
         return false;
     }
@@ -115,20 +191,25 @@ bool MediaSession::buildSendBranch(GstElement *audioSource, int opusPayloadType)
     // match the number the focus offered or the bridge drops the packets.
     g_object_set(encoder, "inband-fec", TRUE, "audio-type", 2051, nullptr);
     g_object_set(payloader, "pt", opusPayloadType, nullptr);
+    // A closed valve drops buffers rather than passing silence, which is what the
+    // bridge wants to see from a muted participant.
+    g_object_set(valve, "drop", m_audioMuted ? TRUE : FALSE, nullptr);
 
+    m_audioSsrc = newSsrc();
     GstCaps *rtpCaps = gst_caps_new_simple("application/x-rtp", "media", G_TYPE_STRING, "audio", "encoding-name",
-        G_TYPE_STRING, "OPUS", "clock-rate", G_TYPE_INT, 48000, "payload", G_TYPE_INT, opusPayloadType, nullptr);
+        G_TYPE_STRING, "OPUS", "clock-rate", G_TYPE_INT, 48000, "payload", G_TYPE_INT, opusPayloadType, "ssrc",
+        G_TYPE_UINT, m_audioSsrc, nullptr);
     g_object_set(caps, "caps", rtpCaps, nullptr);
     gst_caps_unref(rtpCaps);
 
-    gst_bin_add_many(GST_BIN(m_pipeline), audioSource, queue, convert, resample, encoder, payloader, caps, nullptr);
+    gst_bin_add_many(GST_BIN(m_pipeline), queue, convert, resample, valve, encoder, payloader, caps, nullptr);
     if (dsp) {
         gst_bin_add(GST_BIN(m_pipeline), dsp);
     }
 
     const bool linked = dsp
-        ? gst_element_link_many(audioSource, queue, convert, resample, dsp, encoder, payloader, caps, nullptr)
-        : gst_element_link_many(audioSource, queue, convert, resample, encoder, payloader, caps, nullptr);
+        ? gst_element_link_many(audioSource, queue, convert, resample, dsp, valve, encoder, payloader, caps, nullptr)
+        : gst_element_link_many(audioSource, queue, convert, resample, valve, encoder, payloader, caps, nullptr);
 
     if (!linked) {
         qCWarning(KITSI_MEDIA) << "Could not link the outgoing audio branch";
@@ -148,23 +229,179 @@ bool MediaSession::buildSendBranch(GstElement *audioSource, int opusPayloadType)
         return false;
     }
 
+    m_audioValve = valve;
     return true;
 }
 
-bool MediaSession::start(const QString &remoteOfferSdp, GstElement *audioSource, int opusPayloadType)
+void MediaSession::offerEveryVideoCodec(const QList<QPair<QString, int>> &codecs)
+{
+    if (codecs.isEmpty()) {
+        return;
+    }
+
+    // Attaching a VP8 encoder makes webrtcbin answer with VP8 and nothing else,
+    // which decides what we can receive as well as what we send. Saying plainly
+    // which codecs we will accept is what lets somebody else's VP9 reach us.
+    //
+    // The transceiver is found by kind rather than by position: the index of the
+    // video one depends on the order the offer happened to put its media in, and
+    // setting video codecs on the audio transceiver fails quietly and looks exactly
+    // like success.
+    GArray *transceivers = nullptr;
+    g_signal_emit_by_name(m_webrtc, "get-transceivers", &transceivers);
+    if (!transceivers) {
+        qCWarning(KITSI_MEDIA) << "webrtcbin reported no transceivers to set codecs on";
+        return;
+    }
+
+    GstCaps *preferences = gst_caps_new_empty();
+    for (const auto &[name, payload] : codecs) {
+        gst_caps_append_structure(preferences,
+            gst_structure_new("application/x-rtp", "media", G_TYPE_STRING, "video", "encoding-name", G_TYPE_STRING,
+                name.toUtf8().constData(), "clock-rate", G_TYPE_INT, 90000, "payload", G_TYPE_INT, payload, nullptr));
+    }
+
+    bool applied = false;
+    for (guint i = 0; i < transceivers->len; ++i) {
+        GstWebRTCRTPTransceiver *transceiver = g_array_index(transceivers, GstWebRTCRTPTransceiver *, i);
+
+        GstWebRTCKind kind = GST_WEBRTC_KIND_UNKNOWN;
+        g_object_get(transceiver, "kind", &kind, nullptr);
+        if (kind != GST_WEBRTC_KIND_VIDEO) {
+            continue;
+        }
+
+        g_object_set(transceiver, "codec-preferences", preferences, nullptr);
+        applied = true;
+        qCDebug(KITSI_MEDIA) << "Video transceiver" << i << "will accept" << codecs.size() << "codecs";
+    }
+
+    if (!applied) {
+        qCWarning(KITSI_MEDIA) << "Found no video transceiver among" << transceivers->len << "to set codecs on";
+    }
+
+    gst_caps_unref(preferences);
+    g_array_unref(transceivers);
+}
+
+bool MediaSession::buildVideoSendBranch(
+    GstElement *videoSource, int vp8PayloadType, const QList<QPair<QString, int>> &receivable)
+{
+    gst_bin_add(GST_BIN(m_pipeline), videoSource);
+
+    GstElement *queue = gst_element_factory_make("queue", nullptr);
+    GstElement *convert = gst_element_factory_make("videoconvert", nullptr);
+    // A camera that drops frames still has to look like a steady stream to the
+    // encoder, or the receiver's playout clock drifts.
+    GstElement *rate = gst_element_factory_make("videorate", nullptr);
+    GstElement *tee = gst_element_factory_make("tee", nullptr);
+    GstElement *sendQueue = gst_element_factory_make("queue", nullptr);
+    GstElement *scale = gst_element_factory_make("videoscale", nullptr);
+    GstElement *scaled = gst_element_factory_make("capsfilter", nullptr);
+    GstElement *valve = gst_element_factory_make("valve", nullptr);
+    GstElement *encoder = gst_element_factory_make("vp8enc", nullptr);
+    GstElement *payloader = gst_element_factory_make("rtpvp8pay", nullptr);
+    GstElement *caps = gst_element_factory_make("capsfilter", nullptr);
+
+    if (!queue || !convert || !rate || !tee || !sendQueue || !scale || !scaled || !valve || !encoder || !payloader
+        || !caps) {
+        qCWarning(KITSI_MEDIA) << "A video element needed to send is missing";
+        discard(queue);
+        discard(convert);
+        discard(rate);
+        discard(tee);
+        discard(sendQueue);
+        discard(scale);
+        discard(scaled);
+        discard(valve);
+        discard(encoder);
+        discard(payloader);
+        discard(caps);
+        return false;
+    }
+
+    // The encoder is the slowest thing in the pipeline, and a tee runs at the speed
+    // of its slowest branch. Letting this queue drop frames is what stops a busy
+    // encoder from freezing the picture of yourself on screen.
+    g_object_set(sendQueue, "leaky", 2, "max-size-buffers", 2, "max-size-bytes", 0, "max-size-time",
+        G_GUINT64_CONSTANT(0), nullptr);
+
+    GstCaps *scaledCaps = gst_caps_new_simple(
+        "video/x-raw", "width", G_TYPE_INT, EncodedWidth, "height", G_TYPE_INT, EncodedHeight, nullptr);
+    g_object_set(scaled, "caps", scaledCaps, nullptr);
+    gst_caps_unref(scaledCaps);
+
+    // deadline 1 is the realtime mode: encode within one frame interval and accept
+    // whatever quality that buys. Anything slower shows up as latency in the call.
+    g_object_set(encoder, "deadline", G_GINT64_CONSTANT(1), "target-bitrate", VideoBitrate, "end-usage", 1, "cpu-used",
+        EncoderSpeed, "threads", 4, "lag-in-frames", 0, "error-resilient", 1, "keyframe-max-dist", KeyframeDistance,
+        nullptr);
+
+    // Jitsi reads the picture id to tell frames apart when it forwards a stream, so
+    // the long form is what the bridge expects to find.
+    g_object_set(payloader, "pt", vp8PayloadType, "picture-id-mode", 2, nullptr);
+    g_object_set(valve, "drop", m_videoMuted ? TRUE : FALSE, nullptr);
+
+    m_videoSsrc = newSsrc();
+    GstCaps *rtpCaps = gst_caps_new_simple("application/x-rtp", "media", G_TYPE_STRING, "video", "encoding-name",
+        G_TYPE_STRING, "VP8", "clock-rate", G_TYPE_INT, 90000, "payload", G_TYPE_INT, vp8PayloadType, "ssrc",
+        G_TYPE_UINT, m_videoSsrc, nullptr);
+    g_object_set(caps, "caps", rtpCaps, nullptr);
+    gst_caps_unref(rtpCaps);
+
+    gst_bin_add_many(GST_BIN(m_pipeline), videoSource, queue, convert, rate, tee, sendQueue, valve, encoder, payloader,
+        caps, nullptr);
+
+    if (!gst_element_link_many(videoSource, queue, convert, rate, tee, nullptr)
+        || !gst_element_link_many(tee, sendQueue, valve, encoder, payloader, caps, nullptr)) {
+        qCWarning(KITSI_MEDIA) << "Could not link the outgoing video branch";
+        return false;
+    }
+
+    // sink_1 is the second transceiver, matching the video section the focus puts
+    // after the audio one.
+    GstPad *sourcePad = gst_element_get_static_pad(caps, "src");
+    GstPad *sinkPad = gst_element_request_pad_simple(m_webrtc, "sink_1");
+    const GstPadLinkReturn result = gst_pad_link(sourcePad, sinkPad);
+    gst_object_unref(sourcePad);
+    if (sinkPad) {
+        gst_object_unref(sinkPad);
+    }
+
+    if (result != GST_PAD_LINK_OK) {
+        qCWarning(KITSI_MEDIA) << "Could not attach outgoing video to webrtcbin, code" << result;
+        return false;
+    }
+
+    offerEveryVideoCodec(receivable);
+
+    m_videoValve = valve;
+    m_videoEncoder = encoder;
+    m_videoTee = tee;
+    m_videoSource = videoSource;
+    return true;
+}
+
+void MediaSession::start(const QString &remoteOfferSdp, const MediaSession::LocalStreams &streams)
 {
     stop();
+
+    // Anything that fails before the sources are owned by a bin has to hand them
+    // back, since start() takes ownership whatever happens.
+    const auto abandon = [&]() {
+        discard(streams.audioSource);
+        discard(streams.videoSource);
+    };
 
     m_pipeline = gst_pipeline_new("call");
     m_webrtc = gst_element_factory_make("webrtcbin", "webrtc");
 
     if (!m_pipeline || !m_webrtc) {
-        Q_EMIT errorOccurred(tr("Kitsi is missing the GStreamer WebRTC plugin."));
+        qCWarning(KITSI_MEDIA) << "Cannot start the call:" << "webrtcbin is missing";
+        Q_EMIT startFailed(tr("Kitsi is missing the GStreamer WebRTC plugin."));
         stop();
-        if (audioSource) {
-            gst_object_unref(audioSource);
-        }
-        return false;
+        abandon();
+        return;
     }
 
     // Jitsi bundles everything onto one transport and always muxes RTCP.
@@ -173,25 +410,35 @@ bool MediaSession::start(const QString &remoteOfferSdp, GstElement *audioSource,
     gst_bin_add(GST_BIN(m_pipeline), m_webrtc);
 
     if (!buildPlaybackChain()) {
-        Q_EMIT errorOccurred(tr("The speakers could not be connected to the call."));
+        qCWarning(KITSI_MEDIA) << "Cannot start the call:" << "the playback chain could not be built";
+        Q_EMIT startFailed(tr("The speakers could not be connected to the call."));
         stop();
-        if (audioSource) {
-            gst_object_unref(audioSource);
-        }
-        return false;
+        abandon();
+        return;
     }
 
-    if (audioSource && !buildSendBranch(audioSource, opusPayloadType)) {
-        Q_EMIT errorOccurred(tr("The microphone could not be connected to the call."));
+    if (streams.audioSource && !buildAudioSendBranch(streams.audioSource, streams.opusPayloadType)) {
+        qCWarning(KITSI_MEDIA) << "Cannot start the call:" << "the microphone branch could not be built";
+        Q_EMIT startFailed(tr("The microphone could not be connected to the call."));
+        // The camera never reached a bin, so it is still ours to let go of.
+        discard(streams.videoSource);
         stop();
-        return false;
+        return;
+    }
+
+    if (streams.videoSource
+        && !buildVideoSendBranch(streams.videoSource, streams.vp8PayloadType, streams.receivableVideoCodecs)) {
+        qCWarning(KITSI_MEDIA) << "Cannot start the call:" << "the camera branch could not be built";
+        Q_EMIT startFailed(tr("The camera could not be connected to the call."));
+        stop();
+        return;
     }
 
     g_signal_connect(m_webrtc, "pad-added", G_CALLBACK(+[](GstElement *, GstPad *pad, gpointer data) {
-        auto *self = static_cast<MediaSession *>(data);
-        // Arrives on a streaming thread, so hop to the Qt thread.
-        gst_object_ref(pad);
-        QMetaObject::invokeMethod(self, "attachReceiver", Qt::QueuedConnection, Q_ARG(GstPad *, pad));
+        // Deferring this would leave the pad unlinked while packets are already
+        // being pushed at it, which webrtcbin reports as an internal data stream
+        // error and never recovers from. Linking here is what GStreamer expects.
+        static_cast<MediaSession *>(data)->attachReceiver(pad);
     }),
         this);
 
@@ -203,10 +450,38 @@ bool MediaSession::start(const QString &remoteOfferSdp, GstElement *audioSource,
         }),
         this);
 
+    g_signal_connect(m_webrtc, "notify::ice-connection-state",
+        G_CALLBACK(+[](GstElement *element, GParamSpec *, gpointer data) {
+            auto *self = static_cast<MediaSession *>(data);
+            GstWebRTCICEConnectionState state = GST_WEBRTC_ICE_CONNECTION_STATE_NEW;
+            g_object_get(element, "ice-connection-state", &state, nullptr);
+
+            const bool connected = state == GST_WEBRTC_ICE_CONNECTION_STATE_CONNECTED
+                || state == GST_WEBRTC_ICE_CONNECTION_STATE_COMPLETED;
+            QMetaObject::invokeMethod(
+                self, [self, connected]() { Q_EMIT self->connectedChanged(connected); }, Qt::QueuedConnection);
+        }),
+        this);
+
     if (gst_element_set_state(m_pipeline, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
-        Q_EMIT errorOccurred(tr("The call pipeline could not be started."));
+        // The bus is holding the only account of what actually went wrong, and
+        // tearing the pipeline down would throw it away unread.
+        qCWarning(KITSI_MEDIA) << "The call pipeline refused to start";
+        drainBus();
+        Q_EMIT startFailed(tr("The call could not be started."));
         stop();
-        return false;
+        return;
+    }
+
+    connectPendingSinks();
+
+    // Which clock the pipeline settled on decides how every live source paces
+    // itself. A camera's clock driving an audio chain is a good way to make the
+    // audio side run flat out, so it is worth knowing which one won.
+    if (GstClock *clock = gst_element_get_clock(m_pipeline)) {
+        gst_object_unref(clock);
+    } else {
+        qCWarning(KITSI_MEDIA) << "The call pipeline has no clock, so live sources will not pace themselves";
     }
 
     // Parse the offer and hand it to webrtcbin.
@@ -221,9 +496,10 @@ bool MediaSession::start(const QString &remoteOfferSdp, GstElement *audioSource,
     // usable if it actually described some media.
     if (!parsed || gst_sdp_message_medias_len(offer) == 0) {
         gst_sdp_message_free(offer);
-        Q_EMIT errorOccurred(tr("The conference sent an offer Kitsi could not read."));
+        qCWarning(KITSI_MEDIA) << "Cannot start the call:" << "the offer could not be parsed";
+        Q_EMIT startFailed(tr("The conference sent an offer Kitsi could not read."));
         stop();
-        return false;
+        return;
     }
 
     GstWebRTCSessionDescription *description = gst_webrtc_session_description_new(GST_WEBRTC_SDP_TYPE_OFFER, offer);
@@ -259,7 +535,6 @@ bool MediaSession::start(const QString &remoteOfferSdp, GstElement *audioSource,
 
                     gchar *text = gst_sdp_message_as_text(answer->sdp);
                     const QString sdp = QString::fromUtf8(text);
-                    session->m_audioSsrc = firstSsrcFor(answer->sdp, "audio");
                     g_free(text);
                     gst_webrtc_session_description_free(answer);
 
@@ -275,7 +550,67 @@ bool MediaSession::start(const QString &remoteOfferSdp, GstElement *audioSource,
     gst_webrtc_session_description_free(description);
 
     m_busTimer->start();
-    return true;
+    qCDebug(KITSI_MEDIA) << "The offer has been handed to webrtcbin, waiting for an answer";
+    Q_EMIT started();
+}
+
+void MediaSession::updateRemoteDescription(const QString &remoteOfferSdp)
+{
+    if (!m_webrtc) {
+        return;
+    }
+
+    GstSDPMessage *offer = nullptr;
+    gst_sdp_message_new(&offer);
+    const QByteArray bytes = remoteOfferSdp.toUtf8();
+    if (gst_sdp_message_parse_buffer(
+            reinterpret_cast<const guint8 *>(bytes.constData()), static_cast<guint>(bytes.size()), offer)
+        != GST_SDP_OK) {
+        gst_sdp_message_free(offer);
+        qCWarning(KITSI_MEDIA) << "The updated offer could not be read";
+        return;
+    }
+
+    qCDebug(KITSI_MEDIA) << "Applying an updated offer with" << gst_sdp_message_medias_len(offer) << "media sections";
+
+    // The answer is ours to keep: this is a renegotiation the focus started and
+    // does not expect a reply to.
+    m_renegotiating = true;
+
+    GstWebRTCSessionDescription *description = gst_webrtc_session_description_new(GST_WEBRTC_SDP_TYPE_OFFER, offer);
+    GstPromise *applied = gst_promise_new_with_change_func(
+        [](GstPromise *promise, gpointer data) {
+            auto *self = static_cast<MediaSession *>(data);
+            gst_promise_unref(promise);
+
+            GstPromise *answerPromise = gst_promise_new_with_change_func(
+                [](GstPromise *inner, gpointer innerData) {
+                    auto *session = static_cast<MediaSession *>(innerData);
+                    const GstStructure *reply = gst_promise_get_reply(inner);
+                    GstWebRTCSessionDescription *answer = nullptr;
+                    if (reply) {
+                        gst_structure_get(reply, "answer", GST_TYPE_WEBRTC_SESSION_DESCRIPTION, &answer, nullptr);
+                    }
+                    gst_promise_unref(inner);
+
+                    if (!answer) {
+                        return;
+                    }
+
+                    GstPromise *local = gst_promise_new();
+                    g_signal_emit_by_name(session->m_webrtc, "set-local-description", answer, local);
+                    gst_promise_interrupt(local);
+                    gst_promise_unref(local);
+                    gst_webrtc_session_description_free(answer);
+                },
+                self, nullptr);
+
+            g_signal_emit_by_name(self->m_webrtc, "create-answer", nullptr, answerPromise);
+        },
+        this, nullptr);
+
+    g_signal_emit_by_name(m_webrtc, "set-remote-description", description, applied);
+    gst_webrtc_session_description_free(description);
 }
 
 void MediaSession::addRemoteCandidate(int mLineIndex, const QString &candidate)
@@ -287,10 +622,237 @@ void MediaSession::addRemoteCandidate(int mLineIndex, const QString &candidate)
         m_webrtc, "add-ice-candidate", static_cast<guint>(mLineIndex), candidate.toUtf8().constData());
 }
 
+void MediaSession::setAudioMuted(bool muted)
+{
+    m_audioMuted = muted;
+    if (m_audioValve) {
+        g_object_set(m_audioValve, "drop", muted ? TRUE : FALSE, nullptr);
+    }
+}
+
+void MediaSession::setVideoMuted(bool muted)
+{
+    m_videoMuted = muted;
+    if (!m_videoValve) {
+        return;
+    }
+
+    g_object_set(m_videoValve, "drop", muted ? TRUE : FALSE, nullptr);
+
+    // Turning the camera off should turn the camera off: the light goes out and
+    // whatever else wants the device can have it. Keeping it open and merely
+    // discarding the frames would be a lie told to the person who switched it off.
+    if (m_videoSource) {
+        if (muted) {
+            gst_element_set_state(m_videoSource, GST_STATE_NULL);
+        } else {
+            gst_element_sync_state_with_parent(m_videoSource);
+        }
+    }
+
+    if (!muted && m_videoEncoder) {
+        // Whatever the far side has of us is stale, so ask for a fresh keyframe
+        // rather than making it wait for the next scheduled one. The request is an
+        // upstream event, so it goes to the encoder's source pad: sending it from
+        // the valve would carry it away towards the camera instead.
+        GstPad *pad = gst_element_get_static_pad(m_videoEncoder, "src");
+        if (pad) {
+            gst_pad_send_event(pad, gst_video_event_new_upstream_force_key_unit(GST_CLOCK_TIME_NONE, TRUE, 0));
+            gst_object_unref(pad);
+        }
+    }
+}
+
+void MediaSession::setLocalVideoSink(GstElement *sink)
+{
+    if (m_localVideoAttached || m_localVideoSink == sink) {
+        // The tee will happily grow another branch, but the camera is already on
+        // screen and there is nowhere else it needs to be.
+        discard(sink);
+        return;
+    }
+
+    releaseSink(m_localVideoSink, m_pipeline);
+    m_localVideoSink = sink;
+    attachLocalVideoSink();
+}
+
+void MediaSession::setRemoteVideoSink(int id, GstElement *sink)
+{
+    auto it = m_remoteVideos.find(id);
+    if (it == m_remoteVideos.end() || it->attached) {
+        // Either that camera has gone, or it is already on screen. Moving a running
+        // stream to a different item would mean rebuilding the branch under it, and
+        // nothing in the interface asks for that.
+        discard(sink);
+        return;
+    }
+
+    releaseSink(it->sink, m_pipeline);
+    it->sink = sink;
+    attachRemoteVideoSink(id);
+}
+
+void MediaSession::connectPendingSinks() { attachLocalVideoSink(); }
+
+namespace {
+
+/**
+ * Builds the chain that gets raw video onto the screen and links @p sink onto it.
+ *
+ * The qml sink has to reach READY before the GL elements ahead of it, so that it
+ * can share the display connection Qt is already using rather than making a second
+ * one that draws nothing.
+ */
+GstElement *buildDisplayChain(GstElement *pipeline, GstElement *sink)
+{
+    GstElement *queue = gst_element_factory_make("queue", nullptr);
+    GstElement *convert = gst_element_factory_make("videoconvert", nullptr);
+    GstElement *upload = gst_element_factory_make("glupload", nullptr);
+    GstElement *glconvert = gst_element_factory_make("glcolorconvert", nullptr);
+
+    if (!queue || !convert || !upload || !glconvert) {
+        qCWarning(KITSI_MEDIA) << "A GStreamer element needed to show video is missing";
+        discard(queue);
+        discard(convert);
+        discard(upload);
+        discard(glconvert);
+        return nullptr;
+    }
+
+    // A late sink must not stall the branch feeding it while it works out its size.
+    g_object_set(queue, "leaky", 2, "max-size-buffers", 3, nullptr);
+
+    // The sink is already in READY: it was taken there by whoever built it, on the
+    // thread that could give it a context.
+    gst_bin_add_many(GST_BIN(pipeline), queue, convert, upload, glconvert, nullptr);
+
+    if (!gst_element_link_many(queue, convert, upload, glconvert, sink, nullptr)) {
+        qCWarning(KITSI_MEDIA) << "Could not link the video display chain";
+        return nullptr;
+    }
+
+    for (GstElement *element : { queue, convert, upload, glconvert, sink }) {
+        gst_element_sync_state_with_parent(element);
+    }
+
+    return queue;
+}
+
+}
+
+void MediaSession::attachLocalVideoSink()
+{
+    if (!m_pipeline || !m_localVideoSink || m_localVideoAttached || !m_videoTee) {
+        return;
+    }
+
+    if (GST_OBJECT_PARENT(m_localVideoSink) != GST_OBJECT(m_pipeline)) {
+        gst_bin_add(GST_BIN(m_pipeline), m_localVideoSink);
+    }
+
+    GstElement *head = buildDisplayChain(m_pipeline, m_localVideoSink);
+    if (!head) {
+        return;
+    }
+
+    GstPad *teePad = gst_element_request_pad_simple(m_videoTee, "src_%u");
+    GstPad *headPad = gst_element_get_static_pad(head, "sink");
+    const bool linked = teePad && headPad && gst_pad_link(teePad, headPad) == GST_PAD_LINK_OK;
+    if (teePad) {
+        gst_object_unref(teePad);
+    }
+    if (headPad) {
+        gst_object_unref(headPad);
+    }
+
+    if (!linked) {
+        qCWarning(KITSI_MEDIA) << "Could not show the local camera in the call";
+        return;
+    }
+
+    m_localVideoAttached = true;
+    qCDebug(KITSI_MEDIA) << "Our own camera is on screen";
+}
+
+void MediaSession::attachRemoteVideoSink(int id)
+{
+    auto it = m_remoteVideos.find(id);
+    if (!m_pipeline || it == m_remoteVideos.end() || !it->sink || it->attached) {
+        return;
+    }
+
+    if (GST_OBJECT_PARENT(it->sink) != GST_OBJECT(m_pipeline)) {
+        gst_bin_add(GST_BIN(m_pipeline), it->sink);
+    }
+
+    GstElement *head = buildDisplayChain(m_pipeline, it->sink);
+    if (!head) {
+        return;
+    }
+
+    GstPad *headPad = gst_element_get_static_pad(head, "sink");
+    const bool linked = headPad && gst_pad_link(it->pad, headPad) == GST_PAD_LINK_OK;
+    if (headPad) {
+        gst_object_unref(headPad);
+    }
+
+    if (!linked) {
+        qCWarning(KITSI_MEDIA) << "Could not show remote camera" << id;
+        return;
+    }
+
+    // There is somewhere for the pictures to go now, so let them flow.
+    if (it->block) {
+        gst_pad_remove_probe(it->pad, it->block);
+        it->block = 0;
+    }
+
+    it->attached = true;
+    qCDebug(KITSI_MEDIA) << "Remote camera" << id << "is on screen";
+}
+
+void MediaSession::attachDecodedStream(GstPad *pad, quint32 ssrc)
+{
+    if (!m_pipeline) {
+        return;
+    }
+
+    RemoteVideo video;
+    video.pad = GST_PAD(gst_object_ref(pad));
+    video.ssrc = ssrc;
+
+    // Hold the stream still until the interface has built somewhere to draw it.
+    // Blocking is not discarding: not a frame is lost, and an unlinked pad never
+    // gets the chance to take the pipeline down with it.
+    video.block = gst_pad_add_probe(
+        pad, GST_PAD_PROBE_TYPE_BLOCK_DOWNSTREAM,
+        [](GstPad *, GstPadProbeInfo *, gpointer) { return GST_PAD_PROBE_OK; }, nullptr, nullptr);
+
+    const int id = m_nextRemoteVideoId++;
+    m_remoteVideos.insert(id, video);
+
+    // The signal is for the interface, which lives on the Qt thread.
+    QMetaObject::invokeMethod(this, [this, id, ssrc]() { Q_EMIT remoteVideoAdded(id, ssrc); }, Qt::QueuedConnection);
+}
+
+void MediaSession::dropRemoteVideos()
+{
+    for (auto it = m_remoteVideos.begin(); it != m_remoteVideos.end(); ++it) {
+        if (it->block) {
+            gst_pad_remove_probe(it->pad, it->block);
+        }
+        if (it->pad) {
+            gst_object_unref(it->pad);
+        }
+        // The sinks belong to the pipeline, which is going down around them.
+    }
+    m_remoteVideos.clear();
+}
+
 void MediaSession::attachReceiver(GstPad *pad)
 {
     if (!m_pipeline || GST_PAD_DIRECTION(pad) != GST_PAD_SRC) {
-        gst_object_unref(pad);
         return;
     }
 
@@ -298,25 +860,35 @@ void MediaSession::attachReceiver(GstPad *pad)
     // each stream is rather than hard coding depayloaders.
     GstElement *decode = gst_element_factory_make("decodebin", nullptr);
     if (!decode) {
-        gst_object_unref(pad);
+        qCWarning(KITSI_MEDIA) << "Cannot decode an incoming stream without decodebin";
         return;
     }
 
-    g_signal_connect(decode, "pad-added", G_CALLBACK(+[](GstElement *, GstPad *decoded, gpointer data) {
+    qCDebug(KITSI_MEDIA) << "The bridge opened a stream to us";
+
+    // The SSRC belongs to the incoming pad, not to anything decodebin produces, so
+    // it is read here and carried through.
+    guint ssrc = 0;
+    if (GstCaps *caps = gst_pad_get_current_caps(pad)) {
+        gst_structure_get_uint(gst_caps_get_structure(caps, 0), "ssrc", &ssrc);
+        gst_caps_unref(caps);
+    }
+    g_object_set_data(G_OBJECT(decode), "kitsi-ssrc", GUINT_TO_POINTER(ssrc));
+
+    g_signal_connect(decode, "pad-added", G_CALLBACK(+[](GstElement *element, GstPad *decoded, gpointer data) {
         auto *self = static_cast<MediaSession *>(data);
+        const quint32 ssrc = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(element), "kitsi-ssrc"));
 
-        GstCaps *caps = gst_pad_get_current_caps(decoded);
-        const GstStructure *structure = caps ? gst_caps_get_structure(caps, 0) : nullptr;
-        const gchar *name = structure ? gst_structure_get_name(structure) : "";
-        const bool isAudio = g_str_has_prefix(name, "audio/");
-        if (caps) {
-            gst_caps_unref(caps);
-        }
-
-        if (!isAudio) {
-            // Video arrives once the video path is built.
+        if (padCarriesVideo(decoded)) {
+            // Which stream this is decides whose name and picture the tile carries,
+            // and the SSRC is the only thing that says so. It travels on the caps of
+            // the pad webrtcbin handed us, upstream of the decoder.
+            qCDebug(KITSI_MEDIA) << "A remote video stream arrived, ssrc" << ssrc;
+            self->attachDecodedStream(decoded, ssrc);
             return;
         }
+
+        qCDebug(KITSI_MEDIA) << "A remote audio stream arrived";
 
         if (!self->m_mixer) {
             return;
@@ -325,6 +897,8 @@ void MediaSession::attachReceiver(GstPad *pad)
         GstElement *convert = gst_element_factory_make("audioconvert", nullptr);
         GstElement *resample = gst_element_factory_make("audioresample", nullptr);
         if (!convert || !resample) {
+            discard(convert);
+            discard(resample);
             return;
         }
 
@@ -350,19 +924,30 @@ void MediaSession::attachReceiver(GstPad *pad)
     gst_element_sync_state_with_parent(decode);
 
     GstPad *sinkPad = gst_element_get_static_pad(decode, "sink");
-    gst_pad_link(pad, sinkPad);
+    const GstPadLinkReturn result = gst_pad_link(pad, sinkPad);
     gst_object_unref(sinkPad);
-    gst_object_unref(pad);
+
+    if (result != GST_PAD_LINK_OK) {
+        qCWarning(KITSI_MEDIA) << "Could not attach an incoming stream, code" << result;
+    }
 }
 
-void MediaSession::deliverAnswer(const QString &sdp) { Q_EMIT answerReady(sdp); }
+void MediaSession::deliverAnswer(const QString &sdp)
+{
+    qCDebug(KITSI_MEDIA) << "webrtcbin answered with" << sdp.count(QLatin1Char('\n')) << "lines";
+    Q_EMIT answerReady(sdp, m_audioSsrc, m_videoSsrc);
+}
 
 void MediaSession::deliverCandidate(int mLineIndex, const QString &candidate)
 {
     Q_EMIT localCandidate(mLineIndex, candidate);
 }
 
-void MediaSession::deliverError(const QString &message) { Q_EMIT errorOccurred(message); }
+void MediaSession::deliverError(const QString &message)
+{
+    qCWarning(KITSI_MEDIA) << "Call failed:" << message;
+    Q_EMIT errorOccurred(message);
+}
 
 void MediaSession::stop()
 {
@@ -370,15 +955,30 @@ void MediaSession::stop()
         m_busTimer->stop();
     }
 
+    dropRemoteVideos();
+
     if (!m_pipeline) {
         return;
     }
+
+    releaseSink(m_localVideoSink, m_pipeline);
 
     gst_element_set_state(m_pipeline, GST_STATE_NULL);
     gst_object_unref(m_pipeline);
     m_pipeline = nullptr;
     m_webrtc = nullptr;
+    m_mixer = nullptr;
+    m_audioValve = nullptr;
+    m_videoValve = nullptr;
+    m_videoEncoder = nullptr;
+    m_videoTee = nullptr;
+    m_videoSource = nullptr;
+    // The sinks belonged to the pipeline, so they went down with it.
+    m_localVideoSink = nullptr;
+    m_localVideoAttached = false;
+    m_echoProbeReady = false;
     m_audioSsrc = 0;
+    m_videoSsrc = 0;
 }
 
 void MediaSession::drainBus()

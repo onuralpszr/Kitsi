@@ -41,6 +41,8 @@ target_sources(kitsicore PRIVATE
     sdp/jinglesdp.h
     portal/cameraportal.cpp
     portal/cameraportal.h
+    media/camerasource.cpp
+    media/camerasource.h
     media/mediasession.cpp
     media/mediasession.h
     ${kitsi_debug_SRCS}
@@ -86,6 +88,7 @@ ecm_target_qml_sources(kitsi SOURCES
     qml/Main.qml
     qml/PrejoinPage.qml
     qml/ConferencePage.qml
+
 )
 
 # The generated QML type registration includes these headers by bare name.

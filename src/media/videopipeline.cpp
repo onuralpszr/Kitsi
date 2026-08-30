@@ -8,6 +8,16 @@
 
 #include "kitsi_media_debug.h"
 
+namespace {
+/** Frees an element that was made but never handed to a bin. */
+void discardUnused(GstElement *element)
+{
+    if (element) {
+        gst_object_unref(element);
+    }
+}
+}
+
 VideoPipeline::VideoPipeline(QObject *parent)
     : QObject(parent)
     , m_busTimer(new QTimer(this))
@@ -18,88 +28,64 @@ VideoPipeline::VideoPipeline(QObject *parent)
 
 VideoPipeline::~VideoPipeline() { stop(); }
 
-bool VideoPipeline::isRunning() const { return m_pipeline != nullptr; }
-
-bool VideoPipeline::startTestPattern(QQuickItem *videoItem)
+void VideoPipeline::startCapture(GstElement *sink, GstElement *source)
 {
-    GstElement *source = gst_element_factory_make("videotestsrc", nullptr);
-    if (!source) {
-        Q_EMIT errorOccurred(QStringLiteral("The GStreamer test source is missing"));
-        return false;
+    if (!source || !sink) {
+        discardUnused(source);
+        discardUnused(sink);
+        Q_EMIT failed(
+            source ? tr("The video display could not be prepared.") : tr("That camera is no longer available."));
+        return;
     }
-    g_object_set(source, "is-live", TRUE, nullptr);
-    return run(videoItem, source);
+
+    if (run(sink, source)) {
+        Q_EMIT started();
+    } else {
+        Q_EMIT failed(m_lastFailure.isEmpty() ? tr("The camera could not be started.") : m_lastFailure);
+    }
 }
 
-bool VideoPipeline::startCapture(QQuickItem *videoItem, GstElement *source)
+bool VideoPipeline::run(GstElement *sink, GstElement *source)
 {
-    if (!source) {
-        Q_EMIT errorOccurred(QStringLiteral("That capture device is no longer available"));
-        return false;
-    }
-    return run(videoItem, source);
-}
-
-bool VideoPipeline::run(QQuickItem *videoItem, GstElement *source)
-{
-    if (!videoItem) {
-        gst_object_unref(source);
-        Q_EMIT errorOccurred(QStringLiteral("There is nowhere to draw the video"));
-        return false;
-    }
-
     stop();
+    m_lastFailure.clear();
 
     GstElement *pipeline = gst_pipeline_new("preview");
     GstElement *convert = gst_element_factory_make("videoconvert", nullptr);
     GstElement *scale = gst_element_factory_make("videoscale", nullptr);
     GstElement *upload = gst_element_factory_make("glupload", nullptr);
     GstElement *glconvert = gst_element_factory_make("glcolorconvert", nullptr);
-    GstElement *sink = gst_element_factory_make("qml6glsink", nullptr);
 
-    if (!pipeline || !convert || !scale || !upload || !glconvert || !sink) {
+    if (!pipeline || !convert || !scale || !upload || !glconvert) {
+        m_lastFailure = tr("A GStreamer element needed to show video is missing.");
         qCWarning(KITSI_MEDIA) << "A GStreamer element needed for preview is missing";
         // Unref whatever did get made so a missing plugin does not leak.
-        const auto discard = [](GstElement *element) {
-            if (element) {
-                gst_object_unref(element);
-            }
-        };
+        const auto discard = discardUnused;
         discard(source);
+        discard(sink);
         discard(convert);
         discard(scale);
         discard(upload);
         discard(glconvert);
         discard(sink);
         discard(pipeline);
-        Q_EMIT errorOccurred(QStringLiteral("Kitsi is missing a GStreamer plugin needed to show video"));
         return false;
     }
-
-    g_object_set(sink, "widget", videoItem, nullptr);
 
     gst_bin_add_many(GST_BIN(pipeline), source, convert, scale, upload, glconvert, sink, nullptr);
 
     if (!gst_element_link_many(source, convert, scale, upload, glconvert, sink, nullptr)) {
+        m_lastFailure = tr("The camera's format could not be connected to the display.");
         qCWarning(KITSI_MEDIA) << "Could not link the preview pipeline";
         gst_object_unref(pipeline);
-        Q_EMIT errorOccurred(QStringLiteral("Kitsi could not connect the camera to the display"));
-        return false;
-    }
-
-    // The qml sink has to reach READY before the other GL elements so that it can
-    // share the display connection Qt is already using. Starting the pipeline as a
-    // whole first gives two GL contexts and no picture.
-    if (gst_element_set_state(sink, GST_STATE_READY) == GST_STATE_CHANGE_FAILURE) {
-        gst_object_unref(pipeline);
-        Q_EMIT errorOccurred(QStringLiteral("The video display could not be prepared"));
         return false;
     }
 
     if (gst_element_set_state(pipeline, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
+        m_lastFailure = tr("The camera refused to start.");
+        qCWarning(KITSI_MEDIA) << "The camera refused to start";
         gst_element_set_state(pipeline, GST_STATE_NULL);
         gst_object_unref(pipeline);
-        Q_EMIT errorOccurred(QStringLiteral("The camera refused to start"));
         return false;
     }
 

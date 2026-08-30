@@ -3,7 +3,10 @@
 
 #pragma once
 
+#include <QHash>
+#include <QList>
 #include <QObject>
+#include <QPair>
 #include <QString>
 
 #include <gst/gst.h>
@@ -18,41 +21,115 @@ Q_DECLARE_METATYPE(GstPad *)
  * Kitsi is always the answerer: the focus offers a session and this takes that
  * offer, produces an answer, and reports the candidates as they are found. The
  * offer arrives as SDP because JingleSdp has already translated it.
- *
- * Audio only for now. The video path attaches to the same session later.
  */
 class MediaSession : public QObject
 {
     Q_OBJECT
 
 public:
+    /**
+     * What we intend to send, and under which payload numbers.
+     *
+     * Either source may be null to join without that kind of media. The payload
+     * numbers have to be the ones the offer asked for, or the bridge drops the
+     * packets without complaining.
+     */
+    struct LocalStreams
+    {
+        GstElement *audioSource = nullptr;
+        int opusPayloadType = -1;
+        GstElement *videoSource = nullptr;
+        /** What we encode with. VP8 is the one codec we can produce today. */
+        int vp8PayloadType = -1;
+        /**
+         * Every video codec the conference offered, by name and payload number.
+         *
+         * What we send and what we can be sent are not the same question. Other
+         * participants choose their own codec, and a conference where somebody uses
+         * VP9 is one where a VP8-only answer receives nothing at all: the packets
+         * arrive, match no payload type, and are dropped before anything sees them.
+         */
+        QList<QPair<QString, int>> receivableVideoCodecs;
+    };
+
     explicit MediaSession(QObject *parent = nullptr);
     ~MediaSession() override;
 
+public Q_SLOTS:
     /**
-     * Answers @p remoteOfferSdp.
+     * Answers @p remoteOfferSdp. Takes ownership of both sources in @p streams.
      *
-     * Takes ownership of @p audioSource, which may be null to join without a
-     * microphone. @p opusPayloadType must match what the offer asked for.
+     * Reports by signal rather than by return value, because it is called across a
+     * thread boundary: pipelines live on the media thread so that a state change
+     * can never block the thread drawing the interface.
      */
-    bool start(const QString &remoteOfferSdp, GstElement *audioSource, int opusPayloadType);
+    void start(const QString &remoteOfferSdp, const MediaSession::LocalStreams &streams);
 
     void stop();
-    bool isRunning() const;
 
     /** Feeds in a candidate that arrived by Jingle transport-info. */
     void addRemoteCandidate(int mLineIndex, const QString &candidate);
 
-    /** The SSRC webrtcbin chose for our outgoing audio, or 0 before the answer. */
-    quint32 audioSsrc() const;
+    /**
+     * Replaces the remote description, keeping everything else as it is.
+     *
+     * Used when participants' streams come and go during a call. The answer this
+     * produces is applied locally and goes nowhere: the focus told us about the
+     * change, it is not asking to be told back.
+     */
+    void updateRemoteDescription(const QString &remoteOfferSdp);
+
+    /**
+     * Stops sending, and gives the camera back while it lasts.
+     *
+     * Audio mutes by closing a valve, which keeps the SSRC alive so unmuting needs
+     * no renegotiation. Video does the same but also releases the device, because a
+     * camera held open is a camera nothing else can use, and its light stays on.
+     */
+    void setAudioMuted(bool muted);
+    void setVideoMuted(bool muted);
+
+    /**
+     * Shows our own camera in @p sink, which is taken over whatever state the
+     * session is in. Passing null detaches whatever was there.
+     *
+     * The camera is opened once and split, so the picture on screen is the picture
+     * being sent rather than a second look at the same device.
+     */
+    void setLocalVideoSink(GstElement *sink);
+
+    /**
+     * Shows the remote camera @p id in @p sink. Ownership passes to the session.
+     *
+     * Streams are held blocked from the moment they arrive until somewhere to draw
+     * them turns up, so nothing is lost while the interface builds a tile for it.
+     */
+    void setRemoteVideoSink(int id, GstElement *sink);
 
 Q_SIGNALS:
-    /** The answer is ready to be turned back into a session-accept. */
-    void answerReady(const QString &sdp);
+    /**
+     * The answer is ready to be turned back into a session-accept.
+     *
+     * The SSRCs come with it because they are chosen here rather than left to
+     * webrtcbin, and reading them back afterwards would be a race.
+     */
+    void answerReady(const QString &sdp, quint32 audioSsrc, quint32 videoSsrc);
+    /** The call could not be built at all. */
+    void startFailed(const QString &reason);
+    /** The call is up, whether or not anything has arrived down it yet. */
+    void started();
     /** A local candidate to trickle out as transport-info. */
     void localCandidate(int mLineIndex, const QString &candidate);
     /** ICE finished connecting, or failed. */
     void connectedChanged(bool connected);
+    /**
+     * A remote camera arrived and is waiting for somewhere to be drawn.
+     *
+     * The SSRC comes with it, because that is what says whose camera it is.
+     */
+    void remoteVideoAdded(int id, quint32 ssrc);
+    /** A remote camera went away and its tile should go with it. */
+    void remoteVideoRemoved(int id);
     void errorOccurred(const QString &message);
 
 private:
@@ -60,8 +137,17 @@ private:
     Q_INVOKABLE void deliverCandidate(int mLineIndex, const QString &candidate);
     Q_INVOKABLE void deliverError(const QString &message);
     Q_INVOKABLE void attachReceiver(GstPad *pad);
+    Q_INVOKABLE void attachDecodedStream(GstPad *pad, quint32 ssrc);
 
-    bool buildSendBranch(GstElement *audioSource, int opusPayloadType);
+    bool buildAudioSendBranch(GstElement *audioSource, int opusPayloadType);
+    /**
+     * Builds the outgoing camera branch, ending in a tee so the same frames can be
+     * shown locally without opening the camera a second time.
+     */
+    bool buildVideoSendBranch(
+        GstElement *videoSource, int vp8PayloadType, const QList<QPair<QString, int>> &receivable);
+    /** Tells webrtcbin which video codecs we will accept, not merely which we send. */
+    void offerEveryVideoCodec(const QList<QPair<QString, int>> &codecs);
     /**
      * Builds the playback chain up front.
      *
@@ -71,12 +157,49 @@ private:
      * built, which is why this is not deferred until audio actually arrives.
      */
     bool buildPlaybackChain();
+    /** Links a sink that was handed over before the pipeline had anything to feed it. */
+    void connectPendingSinks();
+    void attachLocalVideoSink();
+    void attachRemoteVideoSink(int id);
+    /** Forgets every remote camera, releasing whatever each was holding. */
+    void dropRemoteVideos();
     void drainBus();
 
     GstElement *m_pipeline = nullptr;
     GstElement *m_webrtc = nullptr;
     GstElement *m_mixer = nullptr;
+    GstElement *m_audioValve = nullptr;
+    GstElement *m_videoValve = nullptr;
+    GstElement *m_videoEncoder = nullptr;
+    GstElement *m_videoTee = nullptr;
+    /** The camera, kept so it can be released while the camera is switched off. */
+    GstElement *m_videoSource = nullptr;
+    GstElement *m_localVideoSink = nullptr;
+    /**
+     * One remote camera.
+     *
+     * A decoded pad with nobody on the other end takes the whole pipeline down the
+     * moment a packet arrives, so a stream with no tile yet is held blocked rather
+     * than left dangling or thrown away.
+     */
+    struct RemoteVideo
+    {
+        GstPad *pad = nullptr;
+        quint32 ssrc = 0;
+        gulong block = 0;
+        GstElement *sink = nullptr;
+        bool attached = false;
+    };
+
+    QHash<int, RemoteVideo> m_remoteVideos;
+    int m_nextRemoteVideoId = 1;
+    bool m_localVideoAttached = false;
     bool m_echoProbeReady = false;
-    QTimer *m_busTimer = nullptr;
+    bool m_audioMuted = false;
+    bool m_videoMuted = false;
+    /** True while applying a change the focus made, whose answer stays local. */
+    bool m_renegotiating = false;
     quint32 m_audioSsrc = 0;
+    quint32 m_videoSsrc = 0;
+    QTimer *m_busTimer = nullptr;
 };
