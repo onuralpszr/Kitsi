@@ -591,61 +591,6 @@ void MediaSession::start(const QString &remoteOfferSdp, const MediaSession::Loca
     Q_EMIT started();
 }
 
-void MediaSession::updateRemoteDescription(const QString &remoteOfferSdp)
-{
-    if (!m_webrtc) {
-        return;
-    }
-
-    GstSDPMessage *offer = nullptr;
-    gst_sdp_message_new(&offer);
-    const QByteArray bytes = remoteOfferSdp.toUtf8();
-    if (gst_sdp_message_parse_buffer(
-            reinterpret_cast<const guint8 *>(bytes.constData()), static_cast<guint>(bytes.size()), offer)
-        != GST_SDP_OK) {
-        gst_sdp_message_free(offer);
-        qCWarning(KITSI_MEDIA) << "The updated offer could not be read";
-        return;
-    }
-
-    qCDebug(KITSI_MEDIA) << "Telling webrtcbin about the streams that have appeared";
-
-    GstWebRTCSessionDescription *description = gst_webrtc_session_description_new(GST_WEBRTC_SDP_TYPE_OFFER, offer);
-    GstPromise *applied = gst_promise_new_with_change_func(
-        [](GstPromise *promise, gpointer data) {
-            auto *self = static_cast<MediaSession *>(data);
-            gst_promise_unref(promise);
-
-            GstPromise *answerPromise = gst_promise_new_with_change_func(
-                [](GstPromise *inner, gpointer innerData) {
-                    auto *session = static_cast<MediaSession *>(innerData);
-                    const GstStructure *reply = gst_promise_get_reply(inner);
-                    GstWebRTCSessionDescription *answer = nullptr;
-                    if (reply) {
-                        gst_structure_get(reply, "answer", GST_TYPE_WEBRTC_SESSION_DESCRIPTION, &answer, nullptr);
-                    }
-                    gst_promise_unref(inner);
-
-                    if (!answer) {
-                        return;
-                    }
-
-                    GstPromise *local = gst_promise_new();
-                    g_signal_emit_by_name(session->m_webrtc, "set-local-description", answer, local);
-                    gst_promise_interrupt(local);
-                    gst_promise_unref(local);
-                    gst_webrtc_session_description_free(answer);
-                },
-                self, nullptr);
-
-            g_signal_emit_by_name(self->m_webrtc, "create-answer", nullptr, answerPromise);
-        },
-        this, nullptr);
-
-    g_signal_emit_by_name(m_webrtc, "set-remote-description", description, applied);
-    gst_webrtc_session_description_free(description);
-}
-
 void MediaSession::addRemoteCandidate(int mLineIndex, const QString &candidate)
 {
     if (!m_webrtc) {
