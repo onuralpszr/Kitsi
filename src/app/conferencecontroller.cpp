@@ -932,12 +932,38 @@ void ConferenceController::sendLocalCandidate(int mLineIndex, const QString &can
     }
 }
 
+namespace {
+/**
+ * Whether a candidate is worth telling the conference about.
+ *
+ * Link local addresses only reach the same network segment, so a bridge on the
+ * internet can never answer one. Offering them costs a connectivity check each and
+ * risks the agent settling on a pair that cannot carry anything.
+ */
+bool worthOffering(const QString &candidate)
+{
+    const QStringList parts = candidate.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    if (parts.size() < 5) {
+        return false;
+    }
+
+    const QString address = parts.at(4);
+    return !address.startsWith(QLatin1String("fe80:"), Qt::CaseInsensitive)
+        && !address.startsWith(QLatin1String("169.254."));
+}
+}
+
 void ConferenceController::flushPendingCandidates()
 {
     const QList<QPair<int, QString>> pending = std::move(m_pendingCandidates);
     m_pendingCandidates.clear();
 
     for (const auto &[mLineIndex, candidate] : pending) {
+        if (!worthOffering(candidate)) {
+            qCDebug(KITSI_MEDIA) << "Not offering a candidate nothing outside this network could reach";
+            continue;
+        }
+
         const QString mid = m_offer.mids.value(mLineIndex);
         if (mid.isEmpty() || !m_localIce.contains(mid)) {
             continue;
