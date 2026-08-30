@@ -45,9 +45,21 @@ bool ScreenPortal::isSharing() const { return m_sharing; }
 
 bool ScreenPortal::isAvailable()
 {
-    QDBusInterface screenCast(QLatin1String(PortalService), QLatin1String(PortalPath),
-        QLatin1String(ScreenCastInterface), QDBusConnection::sessionBus());
-    return screenCast.isValid() && !screenCast.property("AvailableSourceTypes").isNull();
+    // Asked for through the properties interface rather than by reading the property
+    // off an interface object. The portal does not describe itself when asked, so an
+    // interface built from it looks empty and every property on it reads as nothing,
+    // which would hide screen sharing on a desktop that offers it perfectly well.
+    QDBusInterface properties(QLatin1String(PortalService), QLatin1String(PortalPath),
+        QStringLiteral("org.freedesktop.DBus.Properties"), QDBusConnection::sessionBus());
+    if (!properties.isValid()) {
+        return false;
+    }
+
+    const QDBusReply<QVariant> reply = properties.call(
+        QStringLiteral("Get"), QLatin1String(ScreenCastInterface), QStringLiteral("AvailableSourceTypes"));
+
+    // The value says which kinds may be picked, so anything but nothing will do.
+    return reply.isValid() && reply.value().toUInt() != 0;
 }
 
 QString ScreenPortal::listenForResponse(const char *slot)

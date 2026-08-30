@@ -104,9 +104,11 @@ void VideoPipeline::stop()
         return;
     }
 
+    qCDebug(KITSI_MEDIA) << "Taking the preview down";
     gst_element_set_state(m_pipeline, GST_STATE_NULL);
     gst_object_unref(m_pipeline);
     m_pipeline = nullptr;
+    qCDebug(KITSI_MEDIA) << "The preview is down";
 }
 
 void VideoPipeline::drainBus()

@@ -464,6 +464,7 @@ void MediaSession::start(const QString &remoteOfferSdp, const MediaSession::Loca
     // pipeline that failed half way through starting, and recovering from that is
     // what has repeatedly cost this person every other camera in the room.
     GstElement *camera = streams.videoSource;
+    qCDebug(KITSI_MEDIA) << "Asking the camera whether it can open";
     if (camera && gst_element_set_state(camera, GST_STATE_PAUSED) == GST_STATE_CHANGE_FAILURE) {
         qCWarning(KITSI_MEDIA) << "The camera will not open, so the call is starting with it switched off";
         gst_element_set_state(camera, GST_STATE_NULL);
@@ -483,6 +484,7 @@ void MediaSession::start(const QString &remoteOfferSdp, const MediaSession::Loca
             Qt::QueuedConnection);
     }
 
+    qCDebug(KITSI_MEDIA) << "Building the branch that sends our picture";
     if (camera && !buildVideoSendBranch(camera, streams.vp8PayloadType, streams.receivableVideoCodecs)) {
         qCWarning(KITSI_MEDIA) << "Cannot start the call:" << "the camera branch could not be built";
         Q_EMIT startFailed(tr("The camera could not be connected to the call."));
@@ -519,6 +521,7 @@ void MediaSession::start(const QString &remoteOfferSdp, const MediaSession::Loca
         }),
         this);
 
+    qCDebug(KITSI_MEDIA) << "Starting the call pipeline";
     if (gst_element_set_state(m_pipeline, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
         // The bus is holding the only account of what actually went wrong, and
         // tearing the pipeline down would throw it away unread.
