@@ -3,6 +3,8 @@
 
 #include "xmppclient.h"
 
+#include <QTimer>
+
 #include <QCryptographicHash>
 #include <QRandomGenerator>
 
@@ -13,18 +15,36 @@ namespace {
 constexpr auto StreamsNamespace = "http://etherx.jabber.org/streams";
 constexpr auto SaslNamespace = "urn:ietf:params:xml:ns:xmpp-sasl";
 constexpr auto BindNamespace = "urn:ietf:params:xml:ns:xmpp-bind";
+constexpr auto PingNamespace = "urn:xmpp:ping";
+/**
+ * How often to tell the server we are still here, in milliseconds.
+ *
+ * A conference can go a long time with nothing to say, and a websocket that says
+ * nothing looks abandoned: the server closes it and the call ends for no reason
+ * anybody in it can see. Jitsi's own client pings every ten seconds; twice that is
+ * still comfortably inside the timeouts and half the traffic.
+ */
+constexpr int PingInterval = 20000;
 constexpr auto DiscoInfoNamespace = "http://jabber.org/protocol/disco#info";
 }
 
 XmppClient::XmppClient(QObject *parent)
     : QObject(parent)
     , m_socket(new XmppSocket(this))
+    , m_pingTimer(new QTimer(this))
 {
+    m_pingTimer->setInterval(PingInterval);
+    connect(m_pingTimer, &QTimer::timeout, this, &XmppClient::sendPing);
+
     connect(m_socket, &XmppSocket::streamOpened, this, &XmppClient::onStreamOpened);
     connect(m_socket, &XmppSocket::elementReceived, this, &XmppClient::onElement);
     connect(m_socket, &XmppSocket::frameLogged, this, &XmppClient::frameLogged);
     connect(m_socket, &XmppSocket::errorOccurred, this, &XmppClient::errorOccurred);
-    connect(m_socket, &XmppSocket::closed, this, &XmppClient::disconnected);
+    connect(m_socket, &XmppSocket::closed, this, [this]() {
+        m_pingTimer->stop();
+        m_authenticated = false;
+        Q_EMIT disconnected();
+    });
 }
 
 QStringList XmppClient::advertisedFeatures()
@@ -56,7 +76,11 @@ void XmppClient::connectToRoom(const QUrl &websocketUrl, const QString &domain)
     m_socket->open(websocketUrl, domain);
 }
 
-void XmppClient::disconnectFromServer() { m_socket->close(); }
+void XmppClient::disconnectFromServer()
+{
+    m_pingTimer->stop();
+    m_socket->close();
+}
 
 QString XmppClient::jid() const { return m_jid; }
 
@@ -142,7 +166,7 @@ void XmppClient::onElement(const QDomElement &element)
             // SASL success requires a stream restart before anything else.
             m_socket->sendStreamOpen();
         } else if (tag == QLatin1String("failure")) {
-            Q_EMIT errorOccurred(QStringLiteral("Anonymous authentication was refused by the server"));
+            Q_EMIT errorOccurred(tr("The conference server refused to let Kitsi in without an account."));
         }
         return;
     }
@@ -168,7 +192,7 @@ void XmppClient::handleFeatures(const QDomElement &features)
         }
 
         if (!anonymousOffered) {
-            Q_EMIT errorOccurred(QStringLiteral("The server does not offer anonymous login on this domain"));
+            Q_EMIT errorOccurred(tr("This conference server requires an account, which Kitsi cannot use yet."));
             return;
         }
 
@@ -181,6 +205,17 @@ void XmppClient::handleFeatures(const QDomElement &features)
     }
 }
 
+void XmppClient::sendPing()
+{
+    if (!m_authenticated || m_jid.isEmpty()) {
+        return;
+    }
+
+    // Nothing is done with the reply. Sending it is the whole point.
+    sendIq(m_domain, QStringLiteral("get"), QStringLiteral("<ping xmlns='%1'/>").arg(QLatin1String(PingNamespace)),
+        [](const QDomElement &) { });
+}
+
 void XmppClient::bindResource()
 {
     // Binding with no resource lets the server pick one, which is what the web
@@ -190,10 +225,12 @@ void XmppClient::bindResource()
             const QDomElement bind = reply.firstChildElement(QStringLiteral("bind"));
             m_jid = bind.firstChildElement(QStringLiteral("jid")).text();
             if (m_jid.isEmpty()) {
-                Q_EMIT errorOccurred(QStringLiteral("The server did not return a bound address"));
+                Q_EMIT errorOccurred(tr("The conference server did not finish setting up the connection."));
                 return;
             }
             qCDebug(KITSI_XMPP) << "Bound as" << m_jid;
+            // From here on the connection has to be kept alive deliberately.
+            m_pingTimer->start();
             Q_EMIT connected(m_jid);
         });
 }

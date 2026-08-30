@@ -52,4 +52,6 @@ private:
 
     QWebSocket *m_socket = nullptr;
     QString m_domain;
+    /** Set while we are the ones hanging up, so the close is not reported as a fault. */
+    bool m_closing = false;
 };

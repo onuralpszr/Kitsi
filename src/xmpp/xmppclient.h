@@ -10,6 +10,7 @@
 
 #include <functional>
 
+class QTimer;
 class XmppSocket;
 
 /**
@@ -68,8 +69,11 @@ private:
     void handleIq(const QDomElement &iq);
     void replyToDiscoInfo(const QDomElement &iq);
     void bindResource();
+    /** Reassures the server we are still here, so it does not hang up on us. */
+    void sendPing();
 
     XmppSocket *m_socket = nullptr;
+    QTimer *m_pingTimer = nullptr;
     QString m_domain;
     QString m_jid;
     bool m_authenticated = false;
