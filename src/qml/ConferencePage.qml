@@ -1,13 +1,17 @@
 // SPDX-FileCopyrightText: 2026 Onuralp SEZER <thunderbirdtr@fedoraproject.org>
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls as QQC2
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
+import org.kde.kirigamiaddons.components as Components
+import org.kde.kitsi
 import org.freedesktop.gstreamer.Qt6GLVideoItem
 
-/** Inside the room: who is here, the chat, and the local camera. */
+/** Inside the room: the video on the left, who is here and the chat on the right. */
 Kirigami.Page {
     id: page
 
@@ -20,189 +24,492 @@ Kirigami.Page {
 
     Component.onCompleted: page.controller.startPreview(selfView)
 
-    actions: [
-        Kirigami.Action {
-            text: page.controller.microphoneEnabled ? i18nc("@action", "Mute") : i18nc("@action", "Unmute")
-            icon.name: page.controller.microphoneEnabled ? "audio-input-microphone-symbolic" : "microphone-disabled-symbolic"
-            checkable: true
-            checked: !page.controller.microphoneEnabled
-            onTriggered: page.controller.microphoneEnabled = !page.controller.microphoneEnabled
-        },
-        Kirigami.Action {
-            text: page.controller.cameraEnabled ? i18nc("@action", "Stop camera") : i18nc("@action", "Start camera")
-            icon.name: page.controller.cameraEnabled ? "camera-video-symbolic" : "camera-disabled-symbolic"
-            checkable: true
-            checked: !page.controller.cameraEnabled
-            onTriggered: page.controller.cameraEnabled = !page.controller.cameraEnabled
-        },
-        Kirigami.Action {
-            text: i18nc("@action", "Leave")
-            icon.name: "call-stop-symbolic"
-            onTriggered: page.leaveRequested()
-        }
-    ]
+    // Only the preview is given back by name. The remote view belongs to the call
+    // and is released with it, so a page leaving has nothing to hand over.
+    Component.onDestruction: page.controller.stopPreview(selfView)
 
-    RowLayout {
+    // Anchors rather than a RowLayout on purpose. A ColumnLayout nested in a
+    // RowLayout fills the width by default, so the sidebar and the video would
+    // each claim the whole page and draw on top of one another.
+    Item {
         anchors.fill: parent
-        spacing: 0
 
-        ColumnLayout {
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            spacing: 0
+        Rectangle {
+            id: stage
 
-            Kirigami.InlineMessage {
-                Layout.fillWidth: true
-                Layout.margins: Kirigami.Units.smallSpacing
-                type: page.controller.state === ConferenceController.Failed
-                    ? Kirigami.MessageType.Error
-                    : Kirigami.MessageType.Information
-                text: page.controller.errorMessage !== "" ? page.controller.errorMessage : page.controller.statusMessage
-                visible: text !== ""
+            anchors.left: parent.left
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            anchors.right: sidebar.left
+            color: "#101014"
+
+            // One tile per remote camera, laid out so they stay square-ish however
+            // many there are. Two people side by side, four in a block of two.
+            Grid {
+                id: tiles
+
+                anchors.fill: parent
+                anchors.margins: Kirigami.Units.smallSpacing
+                visible: page.controller.remoteVideos.count > 0
+                columns: Math.max(1, Math.ceil(Math.sqrt(page.controller.remoteVideos.count)))
+                rows: Math.max(1, Math.ceil(page.controller.remoteVideos.count / columns))
+                spacing: Kirigami.Units.smallSpacing
+
+                Repeater {
+                    model: page.controller.remoteVideos
+
+                    delegate: Rectangle {
+                        id: tile
+
+                        required property int streamId
+                        required property string name
+                        required property string avatarUrl
+
+                        width: (tiles.width - (tiles.columns - 1) * tiles.spacing) / tiles.columns
+                        height: (tiles.height - (tiles.rows - 1) * tiles.spacing) / tiles.rows
+                        radius: Kirigami.Units.cornerRadius
+                        color: "#18181d"
+                        clip: true
+
+                        // Their picture sits underneath, so a tile whose camera has
+                        // not arrived yet shows who it belongs to rather than a
+                        // black rectangle with nothing to say for itself.
+                        Components.Avatar {
+                            anchors.centerIn: parent
+                            width: Math.min(parent.width, parent.height) / 3
+                            height: width
+                            name: tile.name
+                            source: tile.avatarUrl
+                        }
+
+                        GstGLQt6VideoItem {
+                            id: remoteView
+                            anchors.fill: parent
+                            // The stream is held still until this exists, so nothing
+                            // is missed between a camera arriving and its tile.
+                            Component.onCompleted: page.controller.attachRemoteVideo(tile.streamId, remoteView)
+                        }
+
+                        QQC2.Label {
+                            anchors.left: parent.left
+                            anchors.bottom: parent.bottom
+                            anchors.margins: Kirigami.Units.smallSpacing
+                            text: tile.name
+                            visible: text !== ""
+                            color: "white"
+                            font: Kirigami.Theme.smallFont
+                        }
+                    }
+                }
             }
 
-            // Remote video goes here once the media path is connected. Until then
-            // this shows your own camera so the window is not empty.
+            Kirigami.PlaceholderMessage {
+                anchors.centerIn: parent
+                width: Math.min(parent.width - Kirigami.Units.gridUnit * 4, Kirigami.Units.gridUnit * 24)
+                visible: page.controller.remoteVideos.count === 0
+                    && page.controller.state !== ConferenceController.Failed
+                icon.name: "camera-video-symbolic"
+                text: page.controller.participants.count > 0
+                    ? i18n("Nobody is sharing a camera yet")
+                    : i18n("Waiting for someone else to join")
+            }
+
+            // A call that has stopped is not an emergency. It says what happened and
+            // offers the one thing worth doing about it.
+            Kirigami.PlaceholderMessage {
+                anchors.centerIn: parent
+                width: Math.min(parent.width - Kirigami.Units.gridUnit * 4, Kirigami.Units.gridUnit * 24)
+                visible: page.controller.state === ConferenceController.Failed
+                icon.name: "network-disconnect-symbolic"
+                text: i18n("The call ended")
+                explanation: page.controller.errorMessage
+
+                helpfulAction: Kirigami.Action {
+                    icon.name: "view-refresh-symbolic"
+                    text: i18nc("@action:button", "Try again")
+                    onTriggered: page.controller.join()
+                }
+            }
+
+            // Your own camera, in the corner of the room rather than beside it.
             Rectangle {
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                color: Kirigami.Theme.alternateBackgroundColor
+                id: selfFrame
+
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                anchors.margins: Kirigami.Units.largeSpacing
+                width: Math.max(Kirigami.Units.gridUnit * 8, Math.min(Kirigami.Units.gridUnit * 12, stage.width / 4))
+                height: Math.round(width * 9 / 16)
+                radius: Kirigami.Units.cornerRadius
+                color: "#18181d"
+                clip: true
 
                 GstGLQt6VideoItem {
                     id: selfView
                     anchors.fill: parent
-                    anchors.margins: Kirigami.Units.largeSpacing
                     visible: page.controller.cameraEnabled
                 }
 
-                Kirigami.PlaceholderMessage {
+                // With the camera off there is still a person there, so show who,
+                // rather than a crossed out lens. Kirigami builds the initials from
+                // the name, and would take a picture instead if there were one.
+                Components.Avatar {
                     anchors.centerIn: parent
-                    width: parent.width - Kirigami.Units.gridUnit * 4
+                    width: Math.min(parent.height / 2, Kirigami.Units.gridUnit * 3)
+                    height: width
                     visible: !page.controller.cameraEnabled
-                    icon.name: "camera-disabled-symbolic"
-                    text: i18n("Your camera is off")
+                    name: page.controller.displayName
+                    source: page.controller.avatarUrl
+                }
+
+                QQC2.Label {
+                    anchors.left: parent.left
+                    anchors.bottom: parent.bottom
+                    anchors.margins: Kirigami.Units.smallSpacing
+                    text: i18nc("@label the local camera preview", "You")
+                    color: "white"
+                    font: Kirigami.Theme.smallFont
+                    visible: page.controller.cameraEnabled
+                }
+            }
+
+            // Progress sits over the picture rather than above it, where every
+            // passing remark would push the whole call down and pull it back up
+            // again. A call that has actually stopped is reported in the middle
+            // instead, so this stays quiet and informational.
+            Kirigami.InlineMessage {
+                anchors.top: parent.top
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.margins: Kirigami.Units.largeSpacing
+                type: Kirigami.MessageType.Information
+                text: page.controller.statusMessage
+                visible: text !== "" && page.controller.state !== ConferenceController.Failed
+            }
+
+            // The call controls, over the picture and out of the way, in the place
+            // every other video client puts them.
+            Rectangle {
+                id: toolbar
+
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: Kirigami.Units.largeSpacing
+                width: controls.implicitWidth + Kirigami.Units.largeSpacing * 2
+                height: controls.implicitHeight + Kirigami.Units.smallSpacing * 2
+                radius: Kirigami.Units.cornerRadius * 2
+                color: Qt.rgba(0, 0, 0, 0.65)
+
+                RowLayout {
+                    id: controls
+
+                    anchors.centerIn: parent
+                    spacing: Kirigami.Units.smallSpacing
+
+                    CallControl {
+                        active: page.controller.microphoneEnabled
+                        activeIcon: "audio-input-microphone-symbolic"
+                        inactiveIcon: "microphone-sensitivity-muted-symbolic"
+                        text: page.controller.microphoneEnabled
+                            ? i18nc("@action:button", "Mute")
+                            : i18nc("@action:button", "Unmute")
+                        chooseText: i18nc("@action:button", "Choose a microphone")
+                        devices: MediaDevices.microphones
+                        currentDevice: page.controller.microphoneId
+                        onToggled: page.controller.microphoneEnabled = !page.controller.microphoneEnabled
+                        onDeviceChosen: id => page.controller.microphoneId = id
+                    }
+
+                    CallControl {
+                        active: page.controller.cameraEnabled
+                        activeIcon: "camera-video-symbolic"
+                        inactiveIcon: "camera-off-symbolic"
+                        text: page.controller.cameraEnabled
+                            ? i18nc("@action:button", "Stop camera")
+                            : i18nc("@action:button", "Start camera")
+                        chooseText: i18nc("@action:button", "Choose a camera")
+                        devices: MediaDevices.cameras
+                        currentDevice: page.controller.cameraId
+                        onToggled: page.controller.cameraEnabled = !page.controller.cameraEnabled
+                        onDeviceChosen: id => page.controller.cameraId = id
+                    }
+
+                    QQC2.ToolButton {
+                        icon.name: "configure"
+                        display: QQC2.AbstractButton.IconOnly
+                        text: i18nc("@action:button", "Settings")
+                        onClicked: settingsDialog.createObject(page).open()
+
+                        QQC2.ToolTip.text: text
+                        QQC2.ToolTip.visible: hovered
+                        QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+                    }
+
+                    Kirigami.Separator {
+                        Layout.fillHeight: true
+                        Layout.topMargin: Kirigami.Units.smallSpacing
+                        Layout.bottomMargin: Kirigami.Units.smallSpacing
+                    }
+
+                    QQC2.Button {
+                        icon.name: "call-stop-symbolic"
+                        display: QQC2.AbstractButton.IconOnly
+                        text: i18nc("@action:button", "Leave the call")
+                        onClicked: page.leaveRequested()
+                        icon.color: Kirigami.Theme.negativeTextColor
+
+                        QQC2.ToolTip.text: text
+                        QQC2.ToolTip.visible: hovered
+                        QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+                    }
                 }
             }
         }
 
         Kirigami.Separator {
-            Layout.fillHeight: true
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            anchors.right: sidebar.left
         }
 
-        // Participants above, chat below.
-        ColumnLayout {
-            Layout.preferredWidth: Kirigami.Units.gridUnit * 18
-            Layout.fillHeight: true
-            spacing: 0
+        Rectangle {
+            id: sidebar
 
-            Kirigami.ListSectionHeader {
-                Layout.fillWidth: true
-                text: i18ncp("@title:group", "%1 participant", "%1 participants", page.controller.participants.count)
-            }
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            width: Math.round(Math.min(Kirigami.Units.gridUnit * 18, parent.width * 0.4))
+            color: Kirigami.Theme.backgroundColor
 
-            QQC2.ScrollView {
-                Layout.fillWidth: true
-                Layout.preferredHeight: Kirigami.Units.gridUnit * 9
+            ColumnLayout {
+                anchors.fill: parent
+                spacing: 0
+
+                Kirigami.ListSectionHeader {
+                    Layout.fillWidth: true
+                    text: i18ncp("@title:group", "%1 person in the call", "%1 people in the call", page.controller.participantCount)
+                }
 
                 ListView {
-                    model: page.controller.participants
+                    id: participantView
+
+                    Layout.fillWidth: true
+                    // Room for everyone in a small call, and never more than a third
+                    // of the sidebar in a large one.
+                    Layout.preferredHeight: Math.min(contentHeight, sidebar.height / 3)
                     clip: true
+                    boundsBehavior: Flickable.StopAtBounds
+                    model: page.controller.participants
+
+                    QQC2.ScrollBar.vertical: QQC2.ScrollBar {}
 
                     delegate: QQC2.ItemDelegate {
-                        required property string name
-                        required property bool speaking
+                        id: participantDelegate
 
-                        width: ListView.view.width
-                        hoverEnabled: false
+                        required property string name
+                        required property string jid
+                        required property bool speaking
+                        required property bool moderator
+                        required property string avatarUrl
+
+                        width: participantView.width
                         down: false
+                        // Room on the right for the button that sits over the text.
+                        rightPadding: page.controller.isModerator
+                            ? Kirigami.Units.gridUnit * 2
+                            : Kirigami.Units.largeSpacing
+
+                        text: participantDelegate.name
 
                         contentItem: RowLayout {
                             spacing: Kirigami.Units.smallSpacing
 
-                            Kirigami.Icon {
-                                source: "user-symbolic"
-                                Layout.preferredWidth: Kirigami.Units.iconSizes.small
-                                Layout.preferredHeight: Kirigami.Units.iconSizes.small
+                            Components.Avatar {
+                                Layout.preferredWidth: Kirigami.Units.iconSizes.medium
+                                Layout.preferredHeight: Kirigami.Units.iconSizes.medium
+                                name: participantDelegate.name
+                                source: participantDelegate.avatarUrl
                             }
 
                             QQC2.Label {
                                 Layout.fillWidth: true
-                                text: parent.parent.name
+                                text: participantDelegate.moderator
+                                    ? i18nc("@item:inlistbox a participant who is a moderator", "%1 — moderator",
+                                        participantDelegate.name)
+                                    : participantDelegate.name
+                                font.bold: participantDelegate.speaking
                                 elide: Text.ElideRight
-                                font.bold: parent.parent.speaking
+                            }
+
+                            Kirigami.Icon {
+                                source: "audio-volume-high-symbolic"
+                                visible: participantDelegate.speaking
+                                Layout.preferredWidth: Kirigami.Units.iconSizes.small
+                                Layout.preferredHeight: Kirigami.Units.iconSizes.small
+                            }
+                        }
+
+                        QQC2.ToolButton {
+                            anchors.right: parent.right
+                            anchors.rightMargin: Kirigami.Units.smallSpacing
+                            anchors.verticalCenter: parent.verticalCenter
+                            visible: page.controller.isModerator
+                            icon.name: "overflow-menu"
+                            display: QQC2.AbstractButton.IconOnly
+                            text: i18nc("@action:button", "Manage this participant")
+                            onClicked: participantMenu.popup()
+
+                            QQC2.ToolTip.text: text
+                            QQC2.ToolTip.visible: hovered
+                            QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+
+                            QQC2.Menu {
+                                id: participantMenu
+
+                                QQC2.MenuItem {
+                                    icon.name: "microphone-sensitivity-muted-symbolic"
+                                    text: i18nc("@action:inmenu", "Mute")
+                                    onTriggered: page.controller.muteParticipant(participantDelegate.jid, true)
+                                }
+
+                                QQC2.MenuItem {
+                                    icon.name: "camera-off-symbolic"
+                                    text: i18nc("@action:inmenu", "Turn camera off")
+                                    onTriggered: page.controller.muteParticipant(participantDelegate.jid, false)
+                                }
+
+                                QQC2.MenuSeparator {}
+
+                                QQC2.MenuItem {
+                                    icon.name: "list-remove-user-symbolic"
+                                    text: i18nc("@action:inmenu", "Remove from the call")
+                                    onTriggered: page.controller.kickParticipant(participantDelegate.jid)
+                                }
                             }
                         }
                     }
                 }
-            }
 
-            Kirigami.ListSectionHeader {
-                Layout.fillWidth: true
-                text: i18nc("@title:group", "Chat")
-            }
+                Kirigami.Separator {
+                    Layout.fillWidth: true
+                }
 
-            QQC2.ScrollView {
-                Layout.fillWidth: true
-                Layout.fillHeight: true
+                Kirigami.ListSectionHeader {
+                    Layout.fillWidth: true
+                    text: i18nc("@title:group", "Chat")
+                }
 
                 ListView {
                     id: chatView
-                    model: page.controller.chat
+
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
                     clip: true
-                    spacing: Kirigami.Units.smallSpacing
+                    model: page.controller.chat
+                    spacing: Kirigami.Units.largeSpacing
+                    topMargin: Kirigami.Units.smallSpacing
+                    bottomMargin: Kirigami.Units.smallSpacing
+                    boundsBehavior: Flickable.StopAtBounds
                     onCountChanged: positionViewAtEnd()
 
-                    delegate: ColumnLayout {
+                    QQC2.ScrollBar.vertical: QQC2.ScrollBar {}
+
+                    delegate: Item {
+                        id: messageDelegate
+
                         required property string author
                         required property string body
                         required property bool isOwn
 
-                        width: ListView.view.width
-                        spacing: 0
+                        width: chatView.width
+                        implicitHeight: bubble.implicitHeight
 
-                        QQC2.Label {
-                            Layout.fillWidth: true
-                            Layout.leftMargin: Kirigami.Units.smallSpacing
-                            text: parent.author
-                            font.bold: true
-                            font.pointSize: Kirigami.Theme.smallFont.pointSize
-                            color: parent.isOwn ? Kirigami.Theme.positiveTextColor : Kirigami.Theme.disabledTextColor
-                            elide: Text.ElideRight
-                        }
+                        Rectangle {
+                            id: bubble
 
-                        QQC2.Label {
-                            Layout.fillWidth: true
-                            Layout.leftMargin: Kirigami.Units.smallSpacing
-                            Layout.rightMargin: Kirigami.Units.smallSpacing
-                            text: parent.body
-                            wrapMode: Text.Wrap
-                            textFormat: Text.PlainText
+                            // Your own messages sit against the right edge, the way
+                            // every chat since the first one has arranged them.
+                            anchors.right: messageDelegate.isOwn ? parent.right : undefined
+                            anchors.left: messageDelegate.isOwn ? undefined : parent.left
+                            anchors.margins: Kirigami.Units.smallSpacing
+                            width: Math.min(messageDelegate.width - Kirigami.Units.gridUnit * 2,
+                                Math.max(text.implicitWidth, name.implicitWidth) + Kirigami.Units.largeSpacing * 2)
+                            implicitHeight: column.implicitHeight + Kirigami.Units.smallSpacing * 2
+                            radius: Kirigami.Units.cornerRadius
+                            color: messageDelegate.isOwn
+                                ? Kirigami.Theme.highlightColor
+                                : Kirigami.Theme.alternateBackgroundColor
+
+                            ColumnLayout {
+                                id: column
+
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.leftMargin: Kirigami.Units.largeSpacing
+                                anchors.rightMargin: Kirigami.Units.largeSpacing
+                                spacing: 0
+
+                                QQC2.Label {
+                                    id: name
+
+                                    Layout.fillWidth: true
+                                    text: messageDelegate.author
+                                    font: Kirigami.Theme.smallFont
+                                    opacity: 0.7
+                                    color: messageDelegate.isOwn
+                                        ? Kirigami.Theme.highlightedTextColor
+                                        : Kirigami.Theme.textColor
+                                    elide: Text.ElideRight
+                                    visible: !messageDelegate.isOwn
+                                }
+
+                                QQC2.Label {
+                                    id: text
+
+                                    Layout.fillWidth: true
+                                    text: messageDelegate.body
+                                    wrapMode: Text.Wrap
+                                    textFormat: Text.PlainText
+                                    color: messageDelegate.isOwn
+                                        ? Kirigami.Theme.highlightedTextColor
+                                        : Kirigami.Theme.textColor
+                                }
+                            }
                         }
                     }
                 }
-            }
 
-            RowLayout {
-                Layout.fillWidth: true
-                Layout.margins: Kirigami.Units.smallSpacing
-
-                QQC2.TextField {
-                    id: chatField
+                Kirigami.Separator {
                     Layout.fillWidth: true
-                    placeholderText: i18nc("@info:placeholder", "Write a message")
-                    enabled: page.controller.state === ConferenceController.Joined
-                    onAccepted: {
-                        page.controller.sendChatMessage(text)
-                        text = ""
-                    }
                 }
 
-                QQC2.Button {
-                    icon.name: "document-send-symbolic"
-                    enabled: chatField.enabled && chatField.text.trim() !== ""
-                    onClicked: {
-                        page.controller.sendChatMessage(chatField.text)
-                        chatField.text = ""
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.margins: Kirigami.Units.smallSpacing
+                    spacing: Kirigami.Units.smallSpacing
+
+                    QQC2.TextField {
+                        id: chatField
+
+                        Layout.fillWidth: true
+                        placeholderText: i18nc("@info:placeholder", "Write a message")
+                        enabled: page.controller.state === ConferenceController.Joined
+                        onAccepted: {
+                            page.controller.sendChatMessage(text)
+                            text = ""
+                        }
+                    }
+
+                    QQC2.Button {
+                        icon.name: "document-send-symbolic"
+                        display: QQC2.AbstractButton.IconOnly
+                        text: i18nc("@action:button", "Send")
+                        enabled: chatField.enabled && chatField.text.trim() !== ""
+                        onClicked: {
+                            page.controller.sendChatMessage(chatField.text)
+                            chatField.text = ""
+                        }
                     }
                 }
             }

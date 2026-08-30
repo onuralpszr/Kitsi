@@ -78,6 +78,8 @@ target_sources(kitsi PRIVATE
     app/conferencecontroller.h
     app/conferencemodels.cpp
     app/conferencemodels.h
+    app/gravatar.cpp
+    app/gravatar.h
     app/mediadevices.cpp
     app/mediadevices.h
     media/videopipeline.cpp
@@ -88,7 +90,8 @@ ecm_target_qml_sources(kitsi SOURCES
     qml/Main.qml
     qml/PrejoinPage.qml
     qml/ConferencePage.qml
-
+    qml/CallControl.qml
+    qml/SettingsDialog.qml
 )
 
 # The generated QML type registration includes these headers by bare name.

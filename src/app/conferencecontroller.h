@@ -4,18 +4,24 @@
 #pragma once
 
 #include <QObject>
+#include <QPointer>
 #include <QQmlEngine>
 #include <QQuickItem>
+#include <QThread>
 #include <QTimer>
+#include <QVariantList>
 
 #include <gst/gst.h>
 
 #include "conferencemodels.h"
+#include "media/mediasession.h"
+#include "sdp/jinglesdp.h"
 
 class JitsiConference;
 class VideoPipeline;
 class MediaDevices;
 class CameraPortal;
+class ColibriChannel;
 
 /**
  * What the QML layer talks to: the settings chosen before joining, the join itself,
@@ -28,12 +34,19 @@ class ConferenceController : public QObject
 
     Q_PROPERTY(QString serverUrl READ serverUrl WRITE setServerUrl NOTIFY serverUrlChanged)
     Q_PROPERTY(QString displayName READ displayName WRITE setDisplayName NOTIFY displayNameChanged)
+    Q_PROPERTY(QString email READ email WRITE setEmail NOTIFY emailChanged)
+    Q_PROPERTY(QString avatarUrl READ avatarUrl NOTIFY emailChanged)
     Q_PROPERTY(QString cameraId READ cameraId WRITE setCameraId NOTIFY cameraIdChanged)
     Q_PROPERTY(QString microphoneId READ microphoneId WRITE setMicrophoneId NOTIFY microphoneIdChanged)
     Q_PROPERTY(bool cameraEnabled READ cameraEnabled WRITE setCameraEnabled NOTIFY cameraEnabledChanged)
     Q_PROPERTY(bool microphoneEnabled READ microphoneEnabled WRITE setMicrophoneEnabled NOTIFY microphoneEnabledChanged)
 
     Q_PROPERTY(State state READ state NOTIFY stateChanged)
+    Q_PROPERTY(bool isModerator READ isModerator NOTIFY isModeratorChanged)
+    Q_PROPERTY(int participantCount READ participantCount NOTIFY participantCountChanged)
+    Q_PROPERTY(bool mediaConnected READ mediaConnected NOTIFY mediaConnectedChanged)
+    /** One row per remote camera, so the interface can build a tile for each. */
+    Q_PROPERTY(RemoteVideoModel *remoteVideos READ remoteVideos CONSTANT)
     Q_PROPERTY(QString statusMessage READ statusMessage NOTIFY statusMessageChanged)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY errorMessageChanged)
     Q_PROPERTY(QString roomName READ roomName NOTIFY serverUrlChanged)
@@ -57,6 +70,10 @@ public:
     void setServerUrl(const QString &url);
     QString displayName() const;
     void setDisplayName(const QString &name);
+    QString email() const;
+    void setEmail(const QString &email);
+    /** Our own picture, derived from the address, or empty for initials. */
+    QString avatarUrl() const;
     QString cameraId() const;
     void setCameraId(const QString &id);
     QString microphoneId() const;
@@ -67,6 +84,11 @@ public:
     void setMicrophoneEnabled(bool enabled);
 
     State state() const;
+    bool isModerator() const;
+    /** Everybody in the room, counting you. */
+    int participantCount() const;
+    bool mediaConnected() const;
+    RemoteVideoModel *remoteVideos();
     QString statusMessage() const;
     QString errorMessage() const;
     QString roomName() const;
@@ -82,10 +104,27 @@ public:
      * before reporting a failure.
      */
     Q_INVOKABLE void startPreview(QQuickItem *item);
-    Q_INVOKABLE void stopPreview();
+    /**
+     * Gives up the preview in @p item.
+     *
+     * The item is named because pages overlap as one replaces another: the incoming
+     * page claims the preview before the outgoing page is torn down, and a
+     * teardown that assumed there was only ever one item would cancel the claim
+     * that had just been made.
+     */
+    Q_INVOKABLE void stopPreview(QQuickItem *item);
+
+    /** Draws the remote camera @p id into @p item. */
+    Q_INVOKABLE void attachRemoteVideo(int id, QQuickItem *item);
+
     Q_INVOKABLE void join();
     Q_INVOKABLE void leave();
     Q_INVOKABLE void sendChatMessage(const QString &body);
+
+    /** Moderator only: silences another participant. */
+    Q_INVOKABLE void muteParticipant(const QString &jid, bool audio);
+    /** Moderator only: removes another participant from the room. */
+    Q_INVOKABLE void kickParticipant(const QString &jid);
 
     /** Saves the chosen name and devices so the next launch remembers them. */
     Q_INVOKABLE void saveSettings();
@@ -93,11 +132,15 @@ public:
 Q_SIGNALS:
     void serverUrlChanged();
     void displayNameChanged();
+    void emailChanged();
     void cameraIdChanged();
     void microphoneIdChanged();
     void cameraEnabledChanged();
     void microphoneEnabledChanged();
     void stateChanged();
+    void isModeratorChanged();
+    void participantCountChanged();
+    void mediaConnectedChanged();
     void statusMessageChanged();
     void errorMessageChanged();
 
@@ -107,28 +150,109 @@ private:
     void setErrorMessage(const QString &message);
     void loadSettings();
     void attemptPreview();
+    /** Reports that the media thread could not show the camera, and what to do next. */
+    void previewFailed(const QString &reason);
+    /** Connects tiles to their streams as soon as each tile can actually draw. */
+    void attachPendingTiles();
+    /** Takes the preview down on the thread that owns it, and waits for that. */
+    void stopPreviewPipeline();
     /** True when the camera has to be reached through the desktop portal. */
     bool needsPortal() const;
     GstElement *createCameraSource();
+    GstElement *createMicrophoneSource();
+    /** Makes a video sink that draws into @p item, or null when there is no item. */
+    static GstElement *createVideoSink(QQuickItem *item);
+
+    /** Reads the session the focus just offered us and frees the camera for it. */
+    void startMedia(const QDomElement &jingle);
+    /** Builds and starts the call, once the camera is nobody else's. */
+    void answerOffer();
+    void stopMedia();
+    /** Turns webrtcbin's answer into a session-accept and sends it. */
+    void sendSessionAccept(const QString &answerSdp, quint32 audioSsrc, quint32 videoSsrc);
+    /** The media thread could not build the call, and what to do about it. */
+    void mediaStartFailed(const QString &reason);
+    /** Trickles one of our candidates out, or holds it until the accept has gone. */
+    void sendLocalCandidate(int mLineIndex, const QString &candidate);
+    void flushPendingCandidates();
+    void applyRemoteCandidates(const QDomElement &jingle);
+    /** Folds a source-add or source-remove into the session already running. */
+    void applySourceChange(const QDomElement &jingle, bool added);
+    /** Opens the bridge channel and tells the bridge what we want from it. */
+    void openBridgeChannel();
+    /**
+     * Names every remote camera we would like to receive.
+     *
+     * The bridge sends nothing it has not been asked for by name. A blanket default
+     * is not an request, so this has to be rebuilt whenever the sources change.
+     */
+    void updateVideoConstraints();
+    /** Keeps the media layer and the room in step with the mute switches. */
+    void applyMuteState();
 
     JitsiConference *m_conference = nullptr;
     VideoPipeline *m_preview = nullptr;
     MediaDevices *m_devices = nullptr;
     CameraPortal *m_portal = nullptr;
+    MediaSession *m_media = nullptr;
+    /** Owns the pipelines, so no state change ever blocks the interface. */
+    QThread *m_mediaThread = nullptr;
+    /** Whether the preview is up, tracked here since the pipeline is on another thread. */
+    bool m_previewRunning = false;
+    /** Whether the call pipeline is up, tracked here since it is on another thread. */
+    bool m_mediaRunning = false;
+    /** Whether the last attempt handed the call a camera, for the retry to know. */
+    bool m_sentCameraToCall = false;
+    /** Set when the camera could not be had and the call went ahead regardless. */
+    bool m_joiningWithoutCamera = false;
+    ColibriChannel *m_bridge = nullptr;
+    JingleSdp::Offer m_offer;
+    /** The ICE credentials of our own answer, by media section name. */
+    QHash<QString, QPair<QString, QString>> m_localIce;
+    /** Candidates found before the accept was sent, which has to go out first. */
+    QList<QPair<int, QString>> m_pendingCandidates;
+    bool m_acceptSent = false;
+    /**
+     * True from the moment Join is pressed until the call is over.
+     *
+     * The camera has one owner at a time: the preview pipeline before a call and the
+     * call pipeline during one. Opening it twice is what leaves the picture frozen.
+     */
+    bool m_inCall = false;
     bool m_waitingForPortal = false;
+    /** Set once the portal has said no, so the fallback is not undone by a retry. */
+    bool m_portalDenied = false;
     ParticipantModel m_participants;
     ChatModel m_chat;
 
     QQuickItem *m_previewItem = nullptr;
+    /** The item the preview is actually running in, so it is not rebuilt needlessly. */
+    QQuickItem *m_runningPreviewItem = nullptr;
+    /** Whether the preview item's window has drawn a frame, so its context is usable. */
+    bool m_previewWindowHasDrawn = false;
+    /**
+     * Set once the camera has turned down a format request.
+     *
+     * A device another application is already using keeps the format it was opened
+     * with, so from then on we take what it gives rather than asking again.
+     */
+    bool m_cameraFormatRefused = false;
     QTimer *m_previewRetryTimer = nullptr;
+    QTimer *m_tileRetryTimer = nullptr;
+    /** Tiles waiting for a window that has drawn, so their sink can take a context. */
+    QList<QPair<int, QPointer<QQuickItem>>> m_pendingTiles;
     int m_previewAttempts = 0;
     QString m_serverUrl;
     QString m_displayName;
+    QString m_email;
     QString m_cameraId;
     QString m_microphoneId;
     bool m_cameraEnabled = true;
     bool m_microphoneEnabled = true;
     State m_state = Idle;
+    bool m_isModerator = false;
+    bool m_mediaConnected = false;
+    RemoteVideoModel m_remoteVideos;
     QString m_statusMessage;
     QString m_errorMessage;
 };

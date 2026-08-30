@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Onuralp SEZER <thunderbirdtr@fedoraproject.org>
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls as QQC2
 import QtQuick.Layouts
@@ -18,17 +20,43 @@ Kirigami.ScrollablePage {
 
     title: i18nc("@title", "Join a conference")
 
-    Component.onCompleted: page.controller.startPreview(selfView)
-    Component.onDestruction: page.controller.stopPreview()
+    Component.onCompleted: {
+        page.controller.startPreview(selfView)
+        // A form delegate takes the focus as it is created and the flickable
+        // obligingly scrolls it into view, pushing the camera and anything the
+        // application has to say off the top of the page. Holding the focus here
+        // means there is nothing for it to scroll to.
+        page.forceActiveFocus()
+    }
+
+    // Whatever the layout settles on, the top of the page is where it should start.
+    onFlickableChanged: if (page.flickable) {
+        page.flickable.contentY = 0
+    }
+
+    Component.onDestruction: page.controller.stopPreview(selfView)
 
     ColumnLayout {
         spacing: Kirigami.Units.largeSpacing
+
+        // First thing on the page, so a camera that will not start is not something
+        // you have to go looking for.
+        Kirigami.InlineMessage {
+            Layout.fillWidth: true
+            type: page.controller.errorMessage !== ""
+                ? Kirigami.MessageType.Warning
+                : Kirigami.MessageType.Information
+            text: page.controller.errorMessage !== ""
+                ? page.controller.errorMessage
+                : page.controller.statusMessage
+            visible: text !== ""
+        }
 
         // Self view. The camera never leaves this machine until you join.
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: Math.round(width * 9 / 16)
-            Layout.maximumHeight: Kirigami.Units.gridUnit * 18
+            Layout.maximumHeight: Kirigami.Units.gridUnit * 14
             radius: Kirigami.Units.cornerRadius
             color: Kirigami.Theme.alternateBackgroundColor
 
@@ -41,7 +69,7 @@ Kirigami.ScrollablePage {
 
             Kirigami.Icon {
                 anchors.centerIn: parent
-                source: "camera-disabled-symbolic"
+                source: "camera-off-symbolic"
                 width: Kirigami.Units.iconSizes.huge
                 height: width
                 visible: !page.controller.cameraEnabled
@@ -64,6 +92,20 @@ Kirigami.ScrollablePage {
                 label: i18nc("@label:textbox", "Your name")
                 text: page.controller.displayName
                 onTextChanged: page.controller.displayName = text
+            }
+
+            FormCard.FormDelegateSeparator {}
+
+            FormCard.FormTextFieldDelegate {
+                id: emailField
+                label: i18nc("@label:textbox", "Email for your picture (optional)")
+                placeholderText: "you@example.org"
+                text: page.controller.email
+                onTextChanged: page.controller.email = text
+                // Nobody in the room is shown this. It is only used to look up a
+                // Gravatar, the same way the web client does.
+                statusMessage: i18n("Used only to find your Gravatar. It is not shown to anyone.")
+                status: Kirigami.MessageType.Information
             }
 
             FormCard.FormDelegateSeparator {}
@@ -145,19 +187,7 @@ Kirigami.ScrollablePage {
             }
         }
 
-        Kirigami.InlineMessage {
-            Layout.fillWidth: true
-            type: Kirigami.MessageType.Warning
-            text: page.controller.errorMessage
-            visible: page.controller.errorMessage !== ""
-        }
 
-        Kirigami.InlineMessage {
-            Layout.fillWidth: true
-            type: Kirigami.MessageType.Information
-            visible: true
-            text: i18n("Audio and video are not sent yet, so you can join and chat but not be heard.")
-        }
     }
 
     footer: QQC2.ToolBar {
