@@ -1222,7 +1222,13 @@ void ConferenceController::sendSharedScreen(int fd, uint nodeId)
     // that stops arriving is a picture that stops updating for everybody watching.
     // The source is asked to repeat its last frame instead, so a still screen keeps
     // being sent and whoever joins part way through has something to see.
-    g_object_set(source, "keepalive-time", ScreenRepeatInterval, nullptr);
+    //
+    // Each frame is stamped as it is taken, repeats included. A repeated frame
+    // otherwise carries the time of the frame it is a copy of, so the picture going
+    // out stops advancing in time while still arriving, and the far side holds it
+    // back waiting for a moment that has already passed: what the person watching
+    // sees is the screen falling further and further behind.
+    g_object_set(source, "do-timestamp", TRUE, "keepalive-time", ScreenRepeatInterval, nullptr);
 
     // A screen is not a camera: it can be any size and it has no format worth
     // choosing, so only the kind of picture is asked for and the branch it joins

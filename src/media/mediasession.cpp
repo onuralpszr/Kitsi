@@ -340,6 +340,14 @@ bool MediaSession::buildVideoSendBranch(
     g_object_set(sendQueue, "leaky", 2, "max-size-buffers", 2, "max-size-bytes", 0, "max-size-time",
         G_GUINT64_CONSTANT(0), nullptr);
 
+    // The same for the queue the pictures first arrive in, which otherwise holds a
+    // whole second of them. On a call a second old frame is worth nothing to anyone:
+    // the person watching would rather see the present and miss a frame than watch a
+    // second behind. Large pictures, a shared screen especially, fill that second
+    // quickly and every one of them has to be waited through.
+    g_object_set(
+        queue, "leaky", 2, "max-size-buffers", 3, "max-size-bytes", 0, "max-size-time", G_GUINT64_CONSTANT(0), nullptr);
+
     GstCaps *scaledCaps = gst_caps_new_simple(
         "video/x-raw", "width", G_TYPE_INT, EncodedWidth, "height", G_TYPE_INT, EncodedHeight, nullptr);
     g_object_set(scaled, "caps", scaledCaps, nullptr);
