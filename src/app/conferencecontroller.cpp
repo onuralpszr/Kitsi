@@ -23,8 +23,31 @@
 #include "portal/cameraportal.h"
 
 namespace {
-/** The tallest picture worth asking the bridge for, and worth sending. */
+/** The tallest picture worth sending, and worth asking for when there is one to show. */
 constexpr int PreferredVideoHeight = 720;
+
+/**
+ * How tall a picture to ask for from each camera, given how many there are.
+ *
+ * The bridge sends exactly what it is asked for and nothing negotiates this down:
+ * Kitsi sends no congestion feedback, so asking five people for 720p each means
+ * asking for the better part of ten megabits and getting it. That saturates an
+ * ordinary connection, packets start dropping, and the first casualty is the ICE
+ * consent exchange, which takes the whole call with it when it fails.
+ *
+ * A tile in a grid of five is a few hundred pixels tall, so the sizes below are
+ * what is actually being looked at rather than a request nobody can carry.
+ */
+int heightForTileCount(int cameras)
+{
+    if (cameras <= 1) {
+        return 720;
+    }
+    if (cameras <= 4) {
+        return 360;
+    }
+    return 180;
+}
 
 /** How long to let PipeWire finish releasing the camera, in milliseconds. */
 constexpr int CameraHandoverDelay = 400;
@@ -998,10 +1021,18 @@ void ConferenceController::updateVideoConstraints()
         if (!owner.sourceName.contains(QLatin1String("-v"))) {
             continue;
         }
-        wanted.insert(owner.sourceName, PreferredVideoHeight);
+        wanted.insert(owner.sourceName, 0);
     }
 
-    qCDebug(KITSI_MEDIA) << "Asking the bridge for" << wanted.size() << "cameras:" << wanted.keys();
+    // The height depends on how many there are, so it is filled in once the count
+    // is known rather than guessed at per source.
+    const int height = heightForTileCount(wanted.size());
+    for (auto it = wanted.begin(); it != wanted.end(); ++it) {
+        it.value() = height;
+    }
+
+    qCDebug(KITSI_MEDIA) << "Asking the bridge for" << wanted.size() << "cameras at" << height
+                         << "lines:" << wanted.keys();
 
     // The default stays at nothing, exactly as the web client sends it: anything
     // worth receiving is named above.

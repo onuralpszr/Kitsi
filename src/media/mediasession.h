@@ -154,6 +154,8 @@ private:
     void attachRemoteVideoSink(int id);
     /** Forgets every remote camera, releasing whatever each was holding. */
     void dropRemoteVideos();
+    /** Consumes and throws away a stream nothing here can make sense of. */
+    void discardStream(GstPad *pad);
     void drainBus();
 
     GstElement *m_pipeline = nullptr;

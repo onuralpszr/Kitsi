@@ -156,6 +156,7 @@ These are known gaps rather than hidden ones:
 * Recording
 * Bandwidth estimation, so quality under congestion is poor
 * Retransmission of our own video, since we do not declare an RTX stream
+* Private Messaging, since the XMPP MAM extension is not implemented
 
 ## License
 

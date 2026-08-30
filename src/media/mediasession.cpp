@@ -777,6 +777,22 @@ void MediaSession::attachDecodedStream(GstPad *pad, quint32 ssrc)
     QMetaObject::invokeMethod(this, [this, id, ssrc]() { Q_EMIT remoteVideoAdded(id, ssrc); }, Qt::QueuedConnection);
 }
 
+void MediaSession::discardStream(GstPad *pad)
+{
+    GstElement *sink = gst_element_factory_make("fakesink", nullptr);
+    if (!sink) {
+        return;
+    }
+
+    g_object_set(sink, "sync", FALSE, "async", FALSE, nullptr);
+    gst_bin_add(GST_BIN(m_pipeline), sink);
+    gst_element_sync_state_with_parent(sink);
+
+    GstPad *sinkPad = gst_element_get_static_pad(sink, "sink");
+    gst_pad_link(pad, sinkPad);
+    gst_object_unref(sinkPad);
+}
+
 void MediaSession::dropRemoteVideos()
 {
     for (auto it = m_remoteVideos.begin(); it != m_remoteVideos.end(); ++it) {
@@ -805,7 +821,13 @@ void MediaSession::attachReceiver(GstPad *pad)
         return;
     }
 
-    qCDebug(KITSI_MEDIA) << "The bridge opened a stream to us";
+    GstCaps *incoming = gst_pad_get_current_caps(pad);
+    gchar *description = incoming ? gst_caps_to_string(incoming) : g_strdup("(no caps)");
+    qCDebug(KITSI_MEDIA) << "The bridge opened a stream to us:" << description;
+    g_free(description);
+    if (incoming) {
+        gst_caps_unref(incoming);
+    }
 
     // The SSRC belongs to the incoming pad, not to anything decodebin produces, so
     // it is read here and carried through.
@@ -859,6 +881,19 @@ void MediaSession::attachReceiver(GstPad *pad)
         gst_pad_link(decoded, sinkPad);
         gst_object_unref(sinkPad);
     }),
+        this);
+
+    // Retransmission streams and anything else with no decoder would otherwise sit
+    // there unread, and everything shares one transport: a single stream that stops
+    // being consumed stops the call.
+    g_signal_connect(decode, "unknown-type",
+        G_CALLBACK(+[](GstElement *, GstPad *unknown, GstCaps *caps, gpointer data) {
+            auto *self = static_cast<MediaSession *>(data);
+            gchar *description = gst_caps_to_string(caps);
+            qCWarning(KITSI_MEDIA) << "Nothing can decode an incoming stream, discarding it:" << description;
+            g_free(description);
+            self->discardStream(unknown);
+        }),
         this);
 
     gst_bin_add(GST_BIN(m_pipeline), decode);
