@@ -819,7 +819,19 @@ void MediaSession::replaceVideoSource(GstElement *source)
         }
     }
 
-    qCDebug(KITSI_MEDIA) << "The outgoing picture has been changed over";
+    // What the new picture actually settled on, because a source that negotiates
+    // nothing looks exactly like one that is simply quiet.
+    if (GstPad *pad = gst_element_get_static_pad(source, "src")) {
+        if (GstCaps *negotiated = gst_pad_get_current_caps(pad)) {
+            gchar *text = gst_caps_to_string(negotiated);
+            qCDebug(KITSI_MEDIA) << "The outgoing picture has been changed over to" << text;
+            g_free(text);
+            gst_caps_unref(negotiated);
+        } else {
+            qCDebug(KITSI_MEDIA) << "The outgoing picture has been changed over, format not settled yet";
+        }
+        gst_object_unref(pad);
+    }
 }
 
 void MediaSession::setLocalVideoSink(GstElement *sink)

@@ -63,6 +63,13 @@ constexpr int CameraReopenDelay = 1200;
  * working and appearing not to.
  */
 constexpr int CameraReopenTries = 4;
+/**
+ * How often a still screen repeats its last frame, in milliseconds.
+ *
+ * Enough that a screen nobody is touching still arrives, and slow enough that
+ * showing a still picture costs almost nothing to send.
+ */
+constexpr int ScreenRepeatInterval = 200;
 }
 
 ConferenceController::ConferenceController(QObject *parent)
@@ -1211,9 +1218,15 @@ void ConferenceController::sendSharedScreen(int fd, uint nodeId)
     // number is the only way to say which stream is meant.
     g_object_set(source, "fd", fd, "path", QString::number(nodeId).toUtf8().constData(), nullptr);
 
-    // A screen is not a camera: it can be any size, it produces a frame only when
-    // something changes, and it has no format worth choosing. Only the kind of
-    // picture is asked for, and the branch it joins does the rest.
+    // A desktop that is not being touched produces no frames at all, and a stream
+    // that stops arriving is a picture that stops updating for everybody watching.
+    // The source is asked to repeat its last frame instead, so a still screen keeps
+    // being sent and whoever joins part way through has something to see.
+    g_object_set(source, "keepalive-time", ScreenRepeatInterval, nullptr);
+
+    // A screen is not a camera: it can be any size and it has no format worth
+    // choosing, so only the kind of picture is asked for and the branch it joins
+    // does the rest.
     GstCaps *wanted = gst_caps_new_empty_simple("video/x-raw");
     GstElement *wrapped = CameraSource::wrap(source, wanted);
     if (!wrapped) {
