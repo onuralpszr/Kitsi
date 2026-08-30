@@ -41,6 +41,16 @@ public:
     int pipeWireFd() const;
 
     /**
+     * Opens a further connection to the cameras access was granted to, returning a
+     * descriptor the caller owns and must close, or -1.
+     *
+     * Every capture element needs a connection of its own. Handing two of them
+     * copies of one descriptor gives them the same socket to speak PipeWire's
+     * protocol over, and neither of them can then be understood.
+     */
+    int openRemote() const;
+
+    /**
      * The object path the portal will answer a request on.
      *
      * The portal derives it from the caller's unique bus name, so it can be worked
@@ -57,7 +67,7 @@ private Q_SLOTS:
     void onResponse(uint response, const QVariantMap &results);
 
 private:
-    void openPipeWireRemote();
+    void takeFirstRemote();
 
     int m_fd = -1;
     bool m_granted = false;

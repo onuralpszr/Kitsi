@@ -119,10 +119,10 @@ void CameraPortal::onResponse(uint response, const QVariantMap &results)
         return;
     }
 
-    openPipeWireRemote();
+    takeFirstRemote();
 }
 
-void CameraPortal::openPipeWireRemote()
+int CameraPortal::openRemote() const
 {
     QDBusMessage call = QDBusMessage::createMethodCall(QLatin1String(PortalService), QLatin1String(PortalPath),
         QLatin1String(CameraInterface), QStringLiteral("OpenPipeWireRemote"));
@@ -130,19 +130,31 @@ void CameraPortal::openPipeWireRemote()
 
     const QDBusMessage reply = QDBusConnection::sessionBus().call(call);
     if (reply.type() == QDBusMessage::ErrorMessage) {
-        Q_EMIT accessDenied(reply.errorMessage());
-        return;
+        qCWarning(KITSI_MEDIA) << "The camera portal would not open a connection:" << reply.errorMessage();
+        return -1;
     }
 
     const QList<QVariant> arguments = reply.arguments();
     if (arguments.isEmpty()) {
-        Q_EMIT accessDenied(tr("The portal did not return a camera connection."));
-        return;
+        qCWarning(KITSI_MEDIA) << "The camera portal returned no connection";
+        return -1;
     }
 
     const QDBusUnixFileDescriptor descriptor = arguments.constFirst().value<QDBusUnixFileDescriptor>();
     if (!descriptor.isValid()) {
-        Q_EMIT accessDenied(tr("The portal returned an unusable camera connection."));
+        qCWarning(KITSI_MEDIA) << "The camera portal returned an unusable connection";
+        return -1;
+    }
+
+    // The wrapper closes the descriptor it holds, so the caller gets a copy.
+    return ::dup(descriptor.fileDescriptor());
+}
+
+void CameraPortal::takeFirstRemote()
+{
+    const int fd = openRemote();
+    if (fd < 0) {
+        Q_EMIT accessDenied(tr("The portal did not return a camera connection."));
         return;
     }
 
@@ -150,14 +162,10 @@ void CameraPortal::openPipeWireRemote()
         ::close(m_fd);
     }
 
-    // The descriptor is closed with the wrapper, so keep a duplicate of our own.
-    m_fd = ::dup(descriptor.fileDescriptor());
-    if (m_fd < 0) {
-        Q_EMIT accessDenied(tr("The camera connection could not be kept open."));
-        return;
-    }
-
+    // This one is kept only as proof that access was granted. Anything that
+    // actually captures asks for a connection of its own.
+    m_fd = fd;
     m_granted = true;
-    qCDebug(KITSI_MEDIA) << "Camera portal granted access on descriptor" << m_fd;
+    qCDebug(KITSI_MEDIA) << "Camera portal granted access";
     Q_EMIT accessGranted();
 }
