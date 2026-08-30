@@ -13,26 +13,37 @@ the dependency tree.
 
 ## Status
 
-Early development, and usable for text only so far.
+Early development, and rough, but a call now carries audio and video.
 
 Working today:
 
 * Joining a conference over XMPP, anonymously, including the focus handshake and the chat room
+* Sending Opus audio and VP8 video, and hearing everyone else
+* Showing every remote camera at once, each labelled with whose it is, and your own in the corner
+* Receiving VP8, VP9 and H264, so a room where somebody uses a different codec still works
+* Muting and unmuting, both microphone and camera, without renegotiating the session
 * Room chat, both reading and sending, with the history the room replays on join
-* The participant list
-* Local camera preview and picking which camera and microphone to use
+* The participant list, who is speaking, and who is a moderator
+* Moderator actions: muting somebody else, or removing them from the room
+* Obeying a moderator who mutes you
+* Reaching the camera through PipeWire, so it can be shared with whatever else is using it,
+  and through xdg-desktop-portal when there is no other way to it
 * A prejoin screen for your name, the conference address, and camera and microphone toggles
+* A settings dialog during a call for your name, your Gravatar address and your devices
 
-Not working yet, so you can be read but not seen or heard:
+Not working yet:
 
-* Sending or receiving audio
-* Sending or receiving video
+* Sending anything but VP8. Other codecs are received but not produced.
+* Switching camera or microphone during a call. The choice is saved but the call keeps the
+  device it started with.
+* Retransmission of lost packets, which is the usual reason a picture breaks up.
+* Screen sharing.
 
 ## Seeing what went wrong
 
-On Fedora, and anywhere else Qt is built with journal support, Qt sends warnings to the systemd
-journal rather than the terminal whenever output is not a console. Kitsi's own diagnostics go the
-same way, so a failure can look like silence. Either follow the journal:
+Where Qt is built with journal support, which is the case on most distributions, it sends warnings
+to the systemd journal rather than the terminal whenever output is not a console. Kitsi's own
+diagnostics go the same way, so a failure can look like silence. Either follow the journal:
 
 ```
 journalctl --user -f
@@ -64,16 +75,73 @@ cmake -B build -G Ninja
 cmake --build build
 ```
 
+### Running from the build tree
+
+The desktop portal identifies an application by its desktop file, and looks for it in the
+usual data directories rather than next to the binary. Run `build/bin/kitsi` without
+installing and the portal cannot place it, which it reports as:
+
+```
+Could not register app ID: App info not found for 'org.kde.kitsi'
+```
+
+It is harmless while the camera can be opened directly, and it matters in a sandbox where the
+portal is the only route to one. Either install properly, or point a copy of the desktop file at
+the build:
+
+```
+sed "s|^Exec=kitsi|Exec=$PWD/build/bin/kitsi|" org.kde.kitsi.desktop \
+    > ~/.local/share/applications/org.kde.kitsi.desktop
+```
+
 ### Dependencies
 
-* Qt 6.8 or newer: Core, Gui, Widgets, Qml, Quick, QuickControls2, Network, WebSockets
-* KDE Frameworks 6.10 or newer: CoreAddons, I18n, Config, Kirigami, Notifications
+* Qt 6.8 or newer: Core, Gui, Widgets, Qml, Quick, QuickControls2, Network, WebSockets, Xml, DBus
+* KDE Frameworks 6.10 or newer: CoreAddons, I18n, Config, Kirigami, Kirigami Addons, Notifications
 * GStreamer 1.26 or newer, with these plugins available at runtime:
-  `webrtcbin`, `dtls`, `srtp`, `rtpmanager`, `opus`, `vpx`, `webrtcdsp`, `pipewire` and `qml6glsink`
+  `webrtcbin`, `dtls`, `srtp`, `rtpmanager`, `opus`, `vpx`, `webrtcdsp`, `pipewire`, `jpeg`
+  and `qml6glsink`
 
-On Fedora the GStreamer side is covered by `gstreamer1-plugins-base`, `gstreamer1-plugins-good`,
-`gstreamer1-plugins-good-qt6`, `gstreamer1-plugins-bad-free` and, for building the WebRTC code,
-`gstreamer1-plugins-bad-free-devel`.
+Kitsi decodes whatever the other participants send, so VP8, VP9 and H264 decoders are all worth
+having. Sending is VP8 only for now.
+
+#### Fedora
+
+```
+sudo dnf install cmake ninja-build extra-cmake-modules gcc-c++ \
+    qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtwebsockets-devel \
+    kf6-kcoreaddons-devel kf6-ki18n-devel kf6-kconfig-devel \
+    kf6-kirigami-devel kf6-kirigami-addons-devel kf6-knotifications-devel \
+    gstreamer1-devel gstreamer1-plugins-base-devel gstreamer1-plugins-bad-free-devel \
+    gstreamer1-plugins-good gstreamer1-plugins-good-qt6 gstreamer1-plugins-bad-free
+```
+
+#### openSUSE Tumbleweed
+
+```
+sudo zypper install cmake ninja extra-cmake-modules gcc-c++ \
+    qt6-base-devel qt6-declarative-devel qt6-websockets-devel \
+    kcoreaddons-devel ki18n-devel kconfig-devel \
+    kirigami6-devel kirigami-addons-devel knotifications-devel \
+    gstreamer-devel gstreamer-plugins-base-devel gstreamer-plugins-bad-devel \
+    gstreamer-plugins-good gstreamer-plugins-good-qt6 gstreamer-plugins-bad
+```
+
+#### Ubuntu
+
+Needs 25.04 or newer for Qt 6.8 and KDE Frameworks 6.10.
+
+```
+sudo apt install cmake ninja-build extra-cmake-modules g++ \
+    qt6-base-dev qt6-declarative-dev qt6-websockets-dev \
+    libkf6coreaddons-dev libkf6i18n-dev libkf6config-dev \
+    libkf6kirigami-dev kirigami-addons-dev libkf6notifications-dev \
+    libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgstreamer-plugins-bad1.0-dev \
+    gstreamer1.0-plugins-good gstreamer1.0-qt6 gstreamer1.0-plugins-bad gstreamer1.0-pipewire
+```
+
+Package names move around between releases. If cmake stops with a missing dependency, the name it
+prints is the one to search for.
 
 ## Not supported yet
 
@@ -87,6 +155,7 @@ These are known gaps rather than hidden ones:
 * Visitor node redirects
 * Recording
 * Bandwidth estimation, so quality under congestion is poor
+* Retransmission of our own video, since we do not declare an RTX stream
 
 ## License
 
