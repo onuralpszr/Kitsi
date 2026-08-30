@@ -877,30 +877,28 @@ void MediaSession::removeRemoteVideo(quint32 ssrc)
         const int id = it.key();
         qCDebug(KITSI_MEDIA) << "Remote camera" << id << "has gone";
 
-        // Everything this stream brought with it goes now. Left behind, each
-        // departed participant keeps a decoder and its threads running for the rest
-        // of the call, and enough of them will bring the call down.
+        // Only what draws the picture is taken away. The decoder behind it stays,
+        // still reading the stream into the sink that throws frames away, because
+        // webrtcbin may well go on delivering this stream for a while yet: it is
+        // told a camera has stopped by the room, not by the transport. Pulling the
+        // decoder out from under a pad that is still being fed is what stops the
+        // shared transport, and that costs everybody their picture and their sound
+        // rather than just this one tile. What is left idles until the call ends,
+        // which is when the whole pipeline goes anyway.
         if (it->displayPad) {
             gst_element_release_request_pad(it->tee, it->displayPad);
             gst_object_unref(it->displayPad);
             it->displayPad = nullptr;
         }
 
-        if (GstPad *peer = gst_pad_get_peer(it->pad)) {
-            gst_pad_unlink(it->pad, peer);
-            gst_object_unref(peer);
+        if (it->display) {
+            gst_element_set_state(it->display, GST_STATE_NULL);
+            gst_bin_remove(GST_BIN(m_pipeline), it->display);
+            it->display = nullptr;
         }
 
-        for (GstElement *element : { it->display, it->parking, it->tee, it->decoder }) {
-            if (!element) {
-                continue;
-            }
-            gst_element_set_state(element, GST_STATE_NULL);
-            gst_bin_remove(GST_BIN(m_pipeline), element);
-        }
-
-        gst_object_unref(it->pad);
-        m_remoteVideos.erase(it);
+        it->sink = nullptr;
+        it->attached = false;
 
         QMetaObject::invokeMethod(this, [this, id]() { Q_EMIT remoteVideoRemoved(id); }, Qt::QueuedConnection);
         return;
@@ -1187,6 +1185,46 @@ void MediaSession::settleLateSink(GstElement *sink)
     }
 }
 
+bool MediaSession::belongsToOurCamera(GstObject *object) const
+{
+    if (!m_videoSource) {
+        return false;
+    }
+
+    // The element that complains is usually somewhere inside the camera bin rather
+    // than the bin itself, so the whole line of parents is walked.
+    for (GstObject *at = object; at; at = GST_OBJECT_PARENT(at)) {
+        if (at == GST_OBJECT(m_videoSource)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void MediaSession::dropOurCamera(const QString &reason)
+{
+    qCWarning(KITSI_MEDIA) << "Carrying on without our camera:" << reason;
+
+    // Shut the branch rather than leave it failing, or the same error arrives again
+    // and again for the rest of the call.
+    if (m_videoValve) {
+        g_object_set(m_videoValve, "drop", TRUE, nullptr);
+    }
+    if (m_videoSource) {
+        gst_element_set_state(m_videoSource, GST_STATE_NULL);
+    }
+    m_videoMuted = true;
+
+    // An element that fails leaves the pipeline part way through a state change,
+    // and everything added after that waits behind it. Asking again is what gets
+    // the pictures that have nothing to do with our camera moving once more.
+    if (m_pipeline) {
+        gst_element_set_state(m_pipeline, GST_STATE_PLAYING);
+    }
+
+    Q_EMIT cameraFailed(reason);
+}
+
 void MediaSession::reportConnection()
 {
     if (!m_webrtc || !m_pipeline) {
@@ -1308,7 +1346,16 @@ void MediaSession::drainBus()
             gst_message_parse_error(message, &error, &debug);
             const QString text = QString::fromUtf8(error ? error->message : "unknown error");
             qCWarning(KITSI_MEDIA) << "Call pipeline error:" << text << "detail:" << (debug ? debug : "none");
-            Q_EMIT errorOccurred(text);
+
+            // A camera is one branch of a call, and the rest of the call does not
+            // depend on it. Reported as a failure of the whole pipeline it stops
+            // everything, so the person who switched their own camera off and on
+            // again freezes everybody else's picture, which is how this came up.
+            if (belongsToOurCamera(GST_MESSAGE_SRC(message))) {
+                dropOurCamera(text);
+            } else {
+                Q_EMIT errorOccurred(text);
+            }
         } else {
             gst_message_parse_warning(message, &error, &debug);
             qCWarning(KITSI_MEDIA) << "Call pipeline warning:" << (error ? error->message : "unknown warning");

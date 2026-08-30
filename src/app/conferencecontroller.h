@@ -189,6 +189,8 @@ private:
     void updateVideoConstraints();
     /** Keeps the media layer and the room in step with the mute switches. */
     void applyMuteState();
+    /** Keeps the call going when our own camera stops, and tries it once more. */
+    void handleCameraFailure(const QString &reason);
 
     JitsiConference *m_conference = nullptr;
     VideoPipeline *m_preview = nullptr;
@@ -241,6 +243,8 @@ private:
     QTimer *m_tileRetryTimer = nullptr;
     /** Tiles waiting for a window that has drawn, so their sink can take a context. */
     QList<QPair<int, QPointer<QQuickItem>>> m_pendingTiles;
+    /** Whether the camera has already been asked for a second time this attempt. */
+    bool m_cameraReopenTried = false;
     int m_previewAttempts = 0;
     QString m_serverUrl;
     QString m_displayName;

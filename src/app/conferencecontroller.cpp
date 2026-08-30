@@ -51,6 +51,8 @@ int heightForTileCount(int cameras)
 
 /** How long to let PipeWire finish releasing the camera, in milliseconds. */
 constexpr int CameraHandoverDelay = 400;
+/** How long to leave the camera alone before asking for it again. */
+constexpr int CameraReopenDelay = 1200;
 }
 
 ConferenceController::ConferenceController(QObject *parent)
@@ -222,6 +224,7 @@ ConferenceController::ConferenceController(QObject *parent)
     connect(m_media, &MediaSession::localCandidate, this, &ConferenceController::sendLocalCandidate);
 
     connect(m_media, &MediaSession::errorOccurred, this, &ConferenceController::setErrorMessage);
+    connect(m_media, &MediaSession::cameraFailed, this, &ConferenceController::handleCameraFailure);
 
     connect(m_media, &MediaSession::connectedChanged, this, [this](bool connected) {
         if (m_mediaConnected == connected) {
@@ -372,6 +375,7 @@ void ConferenceController::setCameraEnabled(bool enabled)
         return;
     }
     m_cameraEnabled = enabled;
+    m_cameraReopenTried = false;
     Q_EMIT cameraEnabledChanged();
     saveSettings();
     applyMuteState();
@@ -1100,6 +1104,29 @@ void ConferenceController::openBridgeChannel()
     }
 
     m_bridge->open(QUrl(m_offer.colibriWebSocketUrl));
+}
+
+void ConferenceController::handleCameraFailure(const QString &reason)
+{
+    qCWarning(KITSI_MEDIA) << "The camera stopped during the call:" << reason;
+
+    // Switching a camera off hands the device back, and a device handed back is
+    // not always free again by the time it is asked for. That is a moment's wait
+    // rather than a fault, so it is worth asking once more before saying anything:
+    // the call is unaffected either way, only this one picture is missing.
+    if (m_cameraEnabled && m_mediaRunning && !m_cameraReopenTried) {
+        m_cameraReopenTried = true;
+        QTimer::singleShot(CameraReopenDelay, this, [this]() {
+            if (m_cameraEnabled && m_mediaRunning) {
+                applyMuteState();
+            }
+        });
+        return;
+    }
+
+    setCameraEnabled(false);
+    setErrorMessage(tr("Kitsi could not reach the camera, so it has been switched off. "
+                       "Everyone else in the call is unaffected."));
 }
 
 void ConferenceController::applyMuteState()

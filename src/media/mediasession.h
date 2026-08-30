@@ -140,6 +140,13 @@ Q_SIGNALS:
     void answerReady(const QString &sdp, quint32 audioSsrc, quint32 videoSsrc);
     /** The call could not be built at all. */
     void startFailed(const QString &reason);
+    /**
+     * Our own camera stopped, and the call is carrying on without it.
+     *
+     * Worth its own signal rather than the general error: nothing is broken for
+     * anybody else, and the only thing to do about it is to show the camera as off.
+     */
+    void cameraFailed(const QString &reason);
     /** The call is up, whether or not anything has arrived down it yet. */
     void started();
     /** A local candidate to trickle out as transport-info. */
@@ -192,6 +199,10 @@ private:
     void drainBus();
     /** Logs which path the call settled on and how much has crossed it. */
     void reportConnection();
+    /** Whether @p object is part of the branch that sends our camera. */
+    bool belongsToOurCamera(GstObject *object) const;
+    /** Puts our camera down and gets the call moving again without it. */
+    void dropOurCamera(const QString &reason);
 
     GstElement *m_pipeline = nullptr;
     GstElement *m_webrtc = nullptr;
