@@ -628,6 +628,21 @@ void ConferenceController::attachPendingTiles()
             continue;
         }
 
+        // An initialised scene graph is not enough: the context only becomes usable
+        // once the window has drawn with it, which is the same condition the preview
+        // waits for.
+        if (!m_previewWindowHasDrawn) {
+            connect(
+                window, &QQuickWindow::frameSwapped, this,
+                [this]() {
+                    m_previewWindowHasDrawn = true;
+                    attachPendingTiles();
+                },
+                Qt::SingleShotConnection);
+            waiting = true;
+            continue;
+        }
+
         GstElement *sink = createVideoSink(item);
         if (!sink) {
             // The context was not usable yet after all. Try again shortly.
@@ -661,19 +676,11 @@ GstElement *ConferenceController::createVideoSink(QQuickItem *item)
 
     g_object_set(sink, "widget", item, nullptr);
 
-    // Taken to READY here, on the thread that owns the scene graph. The sink
-    // borrows Qt's OpenGL context to do it, and asking for that from the media
-    // thread fails with "could not initialize window system" - which is silent
-    // enough that the tile simply stays black. The element is not in a pipeline
-    // yet, so this blocks nothing and cannot deadlock.
-    if (gst_element_set_state(sink, GST_STATE_READY) == GST_STATE_CHANGE_FAILURE) {
-        // Not yet: the window has not drawn with the context this borrows. The
-        // caller will come back.
-        gst_element_set_state(sink, GST_STATE_NULL);
-        gst_object_unref(sink);
-        return nullptr;
-    }
-
+    // Deliberately not taken to READY here. That is where the sink borrows Qt's
+    // OpenGL context, which needs the render thread, and the render thread waits on
+    // this one: doing it here is a deadlock waiting for a busy moment. The media
+    // thread does it instead, once the window has drawn and there is a context to
+    // borrow.
     return sink;
 }
 

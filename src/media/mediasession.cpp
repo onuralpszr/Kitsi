@@ -758,8 +758,18 @@ GstElement *buildDisplayChain(GstElement *pipeline, GstElement *sink)
     // and still leaky so a sink that stops for good cannot stall anything upstream.
     g_object_set(queue, "leaky", 2, "max-size-buffers", 30, nullptr);
 
-    // The sink is already in READY: it was taken there by whoever built it, on the
-    // thread that could give it a context.
+    // The qml sink has to reach READY before the GL elements ahead of it, so that it
+    // shares the context Qt is already using rather than making a second one that
+    // draws nothing. This runs on the media thread, so it never blocks the interface.
+    if (gst_element_set_state(sink, GST_STATE_READY) == GST_STATE_CHANGE_FAILURE) {
+        qCWarning(KITSI_MEDIA) << "A video sink could not take Qt's OpenGL context";
+        discard(queue);
+        discard(convert);
+        discard(upload);
+        discard(glconvert);
+        return nullptr;
+    }
+
     gst_bin_add_many(GST_BIN(pipeline), queue, convert, upload, glconvert, nullptr);
 
     if (!gst_element_link_many(queue, convert, upload, glconvert, sink, nullptr)) {
