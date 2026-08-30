@@ -1004,11 +1004,9 @@ void ConferenceController::applySourceChange(const QDomElement &jingle, bool add
     // The offer we hold is kept in step so the next change builds on this one, and
     // so the bridge can be told about a camera that has only just appeared.
     //
-    // webrtcbin is deliberately not told. A source-add never introduces a media
-    // section or a codec: it names new SSRCs on media that is already negotiated,
-    // and webrtcbin picks those up by itself. Handing it a fresh description
-    // instead rebuilds its receive side underneath the streams already running,
-    // which ends in an internal data stream error and takes the call down.
+    // webrtcbin has to be told as well: it builds a receiver from what the
+    // description says exists, so a camera switched on after we joined never
+    // reaches us otherwise.
     m_offer.sdp = updated;
 
     const QHash<quint32, JingleSdp::SourceOwner> changed = JingleSdp::sourcesFromJingle(jingle);
@@ -1020,6 +1018,7 @@ void ConferenceController::applySourceChange(const QDomElement &jingle, bool add
         }
     }
     updateVideoConstraints();
+    QMetaObject::invokeMethod(m_media, "updateRemoteDescription", Qt::QueuedConnection, Q_ARG(QString, updated));
 }
 
 void ConferenceController::updateVideoConstraints()

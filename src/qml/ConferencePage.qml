@@ -43,17 +43,35 @@ Kirigami.Page {
             anchors.right: sidebar.left
             color: "#101014"
 
-            // One tile per remote camera, laid out so they stay square-ish however
-            // many there are. Two people side by side, four in a block of two.
-            Grid {
+            /**
+             * Which camera fills the frame, by stream id, or zero for a plain grid.
+             *
+             * Clicking a tile puts it on stage and moves everyone else to a strip
+             * along the bottom. Clicking it again gives the grid back.
+             */
+            property int focused: 0
+
+            /**
+             * One tile per camera, moved rather than rebuilt.
+             *
+             * A stream can only be drawn into one place at a time, so switching
+             * between the grid and the stage changes where each tile is rather than
+             * making a second one: a duplicate would be handed a stream that is
+             * already being drawn elsewhere, and would sit there black.
+             */
+            Item {
                 id: tiles
 
                 anchors.fill: parent
                 anchors.margins: Kirigami.Units.smallSpacing
                 visible: page.controller.remoteVideos.count > 0
-                columns: Math.max(1, Math.ceil(Math.sqrt(page.controller.remoteVideos.count)))
-                rows: Math.max(1, Math.ceil(page.controller.remoteVideos.count / columns))
-                spacing: Kirigami.Units.smallSpacing
+
+                readonly property int spacing: Kirigami.Units.smallSpacing
+                readonly property int count: page.controller.remoteVideos.count
+                readonly property int columns: Math.max(1, Math.ceil(Math.sqrt(count)))
+                readonly property int rows: Math.max(1, Math.ceil(count / columns))
+                readonly property int stripHeight: Kirigami.Units.gridUnit * 6
+                readonly property bool onStage: stage.focused !== 0
 
                 Repeater {
                     model: page.controller.remoteVideos
@@ -61,15 +79,48 @@ Kirigami.Page {
                     delegate: Rectangle {
                         id: tile
 
+                        required property int index
                         required property int streamId
                         required property string name
                         required property string avatarUrl
 
-                        width: (tiles.width - (tiles.columns - 1) * tiles.spacing) / tiles.columns
-                        height: (tiles.height - (tiles.rows - 1) * tiles.spacing) / tiles.rows
-                        radius: Kirigami.Units.cornerRadius
+                        readonly property bool isFocused: tile.streamId === stage.focused
+                        // Position along the bottom strip. The tile on stage leaves
+                        // its slot empty, which is a gap rather than a shuffle.
+                        readonly property int stripIndex: tile.index
+
                         color: "#18181d"
+                        radius: Kirigami.Units.cornerRadius
                         clip: true
+
+                        x: tiles.onStage
+                            ? (isFocused ? 0 : stripIndex * (Kirigami.Units.gridUnit * 8 + tiles.spacing))
+                            : (tile.index % tiles.columns) * (width + tiles.spacing)
+                        y: tiles.onStage
+                            ? (isFocused ? 0 : tiles.height - tiles.stripHeight)
+                            : Math.floor(tile.index / tiles.columns) * (height + tiles.spacing)
+                        width: tiles.onStage
+                            ? (isFocused ? tiles.width : Kirigami.Units.gridUnit * 8)
+                            : (tiles.width - (tiles.columns - 1) * tiles.spacing) / tiles.columns
+                        height: tiles.onStage
+                            ? (isFocused ? tiles.height - tiles.stripHeight - tiles.spacing : tiles.stripHeight)
+                            : (tiles.height - (tiles.rows - 1) * tiles.spacing) / tiles.rows
+
+                        Behavior on x { NumberAnimation { duration: Kirigami.Units.shortDuration } }
+                        Behavior on y { NumberAnimation { duration: Kirigami.Units.shortDuration } }
+                        Behavior on width { NumberAnimation { duration: Kirigami.Units.shortDuration } }
+                        Behavior on height { NumberAnimation { duration: Kirigami.Units.shortDuration } }
+
+                        border.width: tileHover.hovered ? 2 : 0
+                        border.color: Kirigami.Theme.highlightColor
+
+                        HoverHandler {
+                            id: tileHover
+                        }
+
+                        TapHandler {
+                            onTapped: stage.focused = tile.isFocused ? 0 : tile.streamId
+                        }
 
                         // Their picture sits underneath, so a tile whose camera has
                         // not arrived yet shows who it belongs to rather than a
@@ -85,8 +136,8 @@ Kirigami.Page {
                         GstGLQt6VideoItem {
                             id: remoteView
                             anchors.fill: parent
-                            // The stream is held still until this exists, so nothing
-                            // is missed between a camera arriving and its tile.
+                            // The stream is drawn here from the moment it exists, so
+                            // moving between the grid and the stage never rebuilds it.
                             Component.onCompleted: page.controller.attachRemoteVideo(tile.streamId, remoteView)
                         }
 
@@ -98,6 +149,8 @@ Kirigami.Page {
                             visible: text !== ""
                             color: "white"
                             font: Kirigami.Theme.smallFont
+                            elide: Text.ElideRight
+                            width: parent.width - Kirigami.Units.smallSpacing * 2
                         }
                     }
                 }

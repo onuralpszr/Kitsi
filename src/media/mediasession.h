@@ -71,6 +71,16 @@ public Q_SLOTS:
     void addRemoteCandidate(int mLineIndex, const QString &candidate);
 
     /**
+     * Replaces the remote description, keeping the pipeline as it is.
+     *
+     * webrtcbin builds a receiver from what the description says exists, so a
+     * camera switched on after we joined only reaches us once it has been told.
+     * The answer this produces is applied locally and goes nowhere: the focus is
+     * informing us of a change, not asking to be answered.
+     */
+    void updateRemoteDescription(const QString &remoteOfferSdp);
+
+    /**
      * Stops sending, and gives the camera back while it lasts.
      *
      * Audio mutes by closing a valve, which keeps the SSRC alive so unmuting needs
