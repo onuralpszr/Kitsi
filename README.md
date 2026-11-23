@@ -23,13 +23,15 @@ Working today:
 * Receiving VP8, VP9 and H264, so a room where somebody uses a different codec still works
 * Muting and unmuting, both microphone and camera, without renegotiating the session
 * Room chat, both reading and sending, with the history the room replays on join
+* Private messages to one participant, and replying to one by tapping it
+* An emoji picker beside the chat field
 * The participant list, who is speaking, and who is a moderator
 * Moderator actions: muting somebody else, or removing them from the room
 * Obeying a moderator who mutes you
 * Reaching the camera through PipeWire, so it can be shared with whatever else is using it,
   and through xdg-desktop-portal when there is no other way to it
 * A prejoin screen for your name, the conference address, and camera and microphone toggles
-* A settings dialog during a call for your name, your Gravatar address and your devices
+* A settings dialog during a call for your name, your Gravatar address, your devices and the frame rate you send
 * Switching camera or microphone during a call without leaving it
 
 Not working yet:
