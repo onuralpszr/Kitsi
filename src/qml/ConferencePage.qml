@@ -664,6 +664,49 @@ Kirigami.Page {
                         onAccepted: if (text.trim() !== "") page.sendChat()
                     }
 
+                    QQC2.ToolButton {
+                        icon.name: "smiley-symbolic"
+                        display: QQC2.AbstractButton.IconOnly
+                        text: i18nc("@action:button", "Add an emoji")
+                        enabled: chatField.enabled
+                        checked: emojiPopup.visible
+                        onClicked: emojiPopup.open()
+
+                        QQC2.ToolTip.text: text
+                        QQC2.ToolTip.visible: hovered
+                        QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+
+                        QQC2.Popup {
+                            id: emojiPopup
+
+                            y: -height - Kirigami.Units.smallSpacing
+                            x: parent.width - width
+                            padding: Kirigami.Units.smallSpacing
+
+                            contentItem: Grid {
+                                columns: 8
+
+                                Repeater {
+                                    model: ["😀", "😂", "😊", "😍", "🤔", "😮", "😢", "😡",
+                                        "👍", "👎", "👏", "🙌", "🙏", "👋", "💪", "🎉",
+                                        "❤️", "🔥", "✅", "❌", "⭐", "☕", "🍕", "🚀"]
+
+                                    QQC2.ToolButton {
+                                        required property string modelData
+
+                                        text: modelData
+                                        font.pointSize: Kirigami.Theme.defaultFont.pointSize * 1.4
+                                        onClicked: {
+                                            chatField.insert(chatField.cursorPosition, modelData)
+                                            emojiPopup.close()
+                                            chatField.forceActiveFocus()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     QQC2.Button {
                         icon.name: "document-send-symbolic"
                         display: QQC2.AbstractButton.IconOnly
