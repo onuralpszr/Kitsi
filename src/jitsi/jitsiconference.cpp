@@ -3,6 +3,8 @@
 
 #include "jitsiconference.h"
 
+#include <KLocalizedString>
+
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTimer>
@@ -75,7 +77,7 @@ JitsiConference::JitsiConference(QObject *parent)
     connect(m_client, &XmppClient::elementReceived, this, &JitsiConference::onElement);
     connect(m_client, &XmppClient::connected, this, [this](const QString &jid) {
         qCDebug(KITSI_JITSI) << "Authenticated as" << jid;
-        Q_EMIT statusChanged(tr("Signed in."));
+        Q_EMIT statusChanged(i18n("Signed in."));
         requestConference();
     });
 }
@@ -93,7 +95,7 @@ QString JitsiConference::nicknameFor(const QString &occupantJid) const
     // means nothing to anybody. This happens for messages the room replays from
     // before we arrived, sent by somebody who has since left. Jitsi's own clients
     // call that person a Fellow Jitster, and so do we.
-    return tr("Fellow Jitster");
+    return i18n("Fellow Jitster");
 }
 
 QString JitsiConference::occupantJidFor(const QString &endpointId) const
@@ -165,7 +167,7 @@ void JitsiConference::muteParticipant(const QString &occupantJid, bool audio, bo
 
     m_client->sendIq(focus, QStringLiteral("set"), payload, [this](const QDomElement &reply) {
         if (reply.attribute(QStringLiteral("type")) == QLatin1String("error")) {
-            Q_EMIT errorOccurred(tr("The conference would not mute that participant."));
+            Q_EMIT errorOccurred(i18n("The conference would not mute that participant."));
         }
     });
 }
@@ -183,7 +185,7 @@ void JitsiConference::kickParticipant(const QString &occupantJid)
 
     m_client->sendIq(m_address.roomJid(), QStringLiteral("set"), payload, [this](const QDomElement &reply) {
         if (reply.attribute(QStringLiteral("type")) == QLatin1String("error")) {
-            Q_EMIT errorOccurred(tr("The room would not remove that participant."));
+            Q_EMIT errorOccurred(i18n("The room would not remove that participant."));
         }
     });
 }
@@ -232,7 +234,7 @@ void JitsiConference::setIdentity(const QString &email, const QString &avatarUrl
 void JitsiConference::join(const ConferenceAddress &address, const QString &nickname)
 {
     if (!address.isValid()) {
-        Q_EMIT errorOccurred(tr("That does not look like a conference address."));
+        Q_EMIT errorOccurred(i18n("That does not look like a conference address."));
         return;
     }
 
@@ -244,7 +246,7 @@ void JitsiConference::join(const ConferenceAddress &address, const QString &nick
     m_moderators.clear();
     m_nicknames.clear();
 
-    Q_EMIT statusChanged(tr("Connecting."));
+    Q_EMIT statusChanged(i18n("Connecting."));
     m_client->connectToRoom(address.websocketUrl, address.domain);
 }
 
@@ -260,7 +262,7 @@ void JitsiConference::leave()
 
 void JitsiConference::requestConference()
 {
-    Q_EMIT statusChanged(tr("Setting up the conference."));
+    Q_EMIT statusChanged(i18n("Setting up the conference."));
 
     QString payload = QStringLiteral("<conference xmlns='%1' room='%2' machine-uid='%3'")
                           .arg(QLatin1String(FocusNamespace), XmppClient::escape(m_address.roomJid()),
@@ -283,7 +285,7 @@ void JitsiConference::handleConferenceReply(const QDomElement &reply)
     if (reply.attribute(QStringLiteral("type")) == QLatin1String("error")) {
         const QDomElement error = reply.firstChildElement(QStringLiteral("error"));
         Q_EMIT errorOccurred(
-            tr("The conference could not be set up. The server said: %1").arg(error.firstChildElement().tagName()));
+            i18n("The conference could not be set up. The server said: %1", error.firstChildElement().tagName()));
         return;
     }
 
@@ -303,7 +305,8 @@ void JitsiConference::handleConferenceReply(const QDomElement &reply)
         // The focus is still allocating a bridge. It tells us to come back later.
         const int delay = qMin(1 << m_conferenceAttempts, MaxConferenceBackoffSeconds);
         ++m_conferenceAttempts;
-        Q_EMIT statusChanged(tr("The conference is still starting up. Trying again in %1 seconds.").arg(delay));
+        Q_EMIT statusChanged(i18np("The conference is still starting up. Trying again in %1 second.",
+            "The conference is still starting up. Trying again in %1 seconds.", delay));
         QTimer::singleShot(delay * 1000, this, &JitsiConference::requestConference);
         return;
     }
@@ -360,7 +363,7 @@ QString JitsiConference::presenceStanza() const
 
 void JitsiConference::joinRoom()
 {
-    Q_EMIT statusChanged(tr("Joining the room."));
+    Q_EMIT statusChanged(i18n("Joining the room."));
     m_client->sendFrame(presenceStanza());
 }
 
@@ -458,7 +461,7 @@ void JitsiConference::handlePresence(const QDomElement &element, const QString &
     if (type == QLatin1String("error")) {
         const QDomElement error = element.firstChildElement(QStringLiteral("error"));
         Q_EMIT errorOccurred(
-            tr("The room would not let you in. The server said: %1").arg(error.firstChildElement().tagName()));
+            i18n("The room would not let you in. The server said: %1", error.firstChildElement().tagName()));
         return;
     }
 

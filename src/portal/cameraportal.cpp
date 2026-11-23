@@ -3,6 +3,8 @@
 
 #include "cameraportal.h"
 
+#include <KLocalizedString>
+
 #include <QDBusConnection>
 #include <QDBusInterface>
 #include <QDBusMessage>
@@ -80,7 +82,7 @@ void CameraPortal::requestAccess()
 
     QDBusConnection bus = QDBusConnection::sessionBus();
     if (!bus.isConnected()) {
-        Q_EMIT accessDenied(tr("The desktop portal is not reachable."));
+        Q_EMIT accessDenied(i18n("The desktop portal is not reachable."));
         return;
     }
 
@@ -115,7 +117,8 @@ void CameraPortal::onResponse(uint response, const QVariantMap &results)
 
     // 0 is success, 1 is the user cancelling, 2 is the request ending some other way.
     if (response != 0) {
-        Q_EMIT accessDenied(response == 1 ? tr("Camera access was declined.") : tr("The camera request was closed."));
+        Q_EMIT accessDenied(
+            response == 1 ? i18n("Camera access was declined.") : i18n("The camera request was closed."));
         return;
     }
 
@@ -154,7 +157,7 @@ void CameraPortal::takeFirstRemote()
 {
     const int fd = openRemote();
     if (fd < 0) {
-        Q_EMIT accessDenied(tr("The portal did not return a camera connection."));
+        Q_EMIT accessDenied(i18n("The portal did not return a camera connection."));
         return;
     }
 

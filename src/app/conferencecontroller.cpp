@@ -3,6 +3,8 @@
 
 #include "conferencecontroller.h"
 
+#include <KLocalizedString>
+
 #include <KConfigGroup>
 #include <KSharedConfig>
 
@@ -230,12 +232,12 @@ ConferenceController::ConferenceController(QObject *parent)
         if (!muted) {
             // Being asked to unmute is a request, not an instruction. Switching
             // somebody's microphone on for them is not ours to do.
-            setStatusMessage(audio ? tr("A moderator would like you to unmute.")
-                                   : tr("A moderator would like you to turn your camera on."));
+            setStatusMessage(audio ? i18n("A moderator would like you to unmute.")
+                                   : i18n("A moderator would like you to turn your camera on."));
             return;
         }
 
-        setStatusMessage(audio ? tr("A moderator muted you.") : tr("A moderator turned your camera off."));
+        setStatusMessage(audio ? i18n("A moderator muted you.") : i18n("A moderator turned your camera off."));
         if (audio) {
             setMicrophoneEnabled(false);
         } else {
@@ -263,7 +265,7 @@ ConferenceController::ConferenceController(QObject *parent)
         }
         m_mediaConnected = connected;
         Q_EMIT mediaConnectedChanged();
-        setStatusMessage(connected ? QString() : tr("Reconnecting the call."));
+        setStatusMessage(connected ? QString() : i18n("Reconnecting the call."));
     });
 
     connect(m_media, &MediaSession::remoteVideoAdded, this, [this](int id, quint32 ssrc) {
@@ -546,7 +548,7 @@ void ConferenceController::attemptPreview()
     if (needsPortal() && m_portal->pipeWireFd() < 0) {
         m_previewRetryTimer->stop();
         m_waitingForPortal = true;
-        setStatusMessage(tr("Waiting for camera permission."));
+        setStatusMessage(i18n("Waiting for camera permission."));
         m_portal->requestAccess();
         return;
     }
@@ -562,7 +564,7 @@ void ConferenceController::attemptPreview()
     GstElement *source = createCameraSource();
     if (!source) {
         m_previewRetryTimer->stop();
-        setErrorMessage(tr("No camera was found."));
+        setErrorMessage(i18n("No camera was found."));
         return;
     }
 
@@ -593,14 +595,14 @@ void ConferenceController::previewFailed(const QString &reason)
 
     if (++m_previewAttempts < 6) {
         // Say what is happening rather than showing a black rectangle in silence.
-        setStatusMessage(tr("Waiting for the camera."));
+        setStatusMessage(i18n("Waiting for the camera."));
         m_previewRetryTimer->start();
         return;
     }
 
     m_previewRetryTimer->stop();
     setStatusMessage(QString());
-    setErrorMessage(tr("Your camera could not be started. Another application may be using it."));
+    setErrorMessage(i18n("Your camera could not be started. Another application may be using it."));
 }
 
 void ConferenceController::stopPreview(QQuickItem *item)
@@ -733,13 +735,13 @@ void ConferenceController::join()
 {
     const ConferenceAddress address = ConferenceAddress::fromUrl(QUrl(m_serverUrl));
     if (!address.isValid()) {
-        setErrorMessage(tr("That is not a conference address."));
+        setErrorMessage(i18n("That is not a conference address."));
         setState(Failed);
         return;
     }
 
     if (m_displayName.trimmed().isEmpty()) {
-        setErrorMessage(tr("Please choose a name to join with."));
+        setErrorMessage(i18n("Please choose a name to join with."));
         setState(Failed);
         return;
     }
@@ -781,7 +783,7 @@ void ConferenceController::startMedia(const QDomElement &jingle)
     m_offer = JingleSdp::offerFromJingle(jingle, &error);
     if (!m_offer.isValid()) {
         qCWarning(KITSI_MEDIA) << "Could not read the session offer:" << error;
-        setErrorMessage(tr("The conference offered a session Kitsi could not read."));
+        setErrorMessage(i18n("The conference offered a session Kitsi could not read."));
         return;
     }
 
@@ -841,7 +843,7 @@ void ConferenceController::answerOffer()
     }
 
     if (!streams.audioSource && !streams.videoSource) {
-        setErrorMessage(tr("Kitsi found neither a microphone nor a camera to join with."));
+        setErrorMessage(i18n("Kitsi found neither a microphone nor a camera to join with."));
     }
 
     qCDebug(KITSI_MEDIA) << "Sending with microphone" << (streams.audioSource != nullptr) << "and camera"
@@ -883,7 +885,7 @@ void ConferenceController::mediaStartFailed(const QString &reason)
         // camera can be turned on later once whatever holds it lets go.
         qCWarning(KITSI_MEDIA) << "Joining without a camera:" << reason;
         m_joiningWithoutCamera = true;
-        setErrorMessage(tr("Your camera is in use by another application, so the call started without it."));
+        setErrorMessage(i18n("Your camera is in use by another application, so the call started without it."));
         QTimer::singleShot(CameraHandoverDelay, this, &ConferenceController::answerOffer);
         return;
     }
@@ -964,7 +966,7 @@ void ConferenceController::sendSessionAccept(const QString &answerSdp, quint32 a
     const QString accept = JingleSdp::acceptFromSdp(answerSdp, m_offer, sources, &error);
     if (accept.isEmpty()) {
         qCWarning(KITSI_MEDIA) << "Could not build the session accept:" << error;
-        setErrorMessage(tr("Kitsi could not accept the conference session."));
+        setErrorMessage(i18n("Kitsi could not accept the conference session."));
         return;
     }
 
@@ -1209,7 +1211,7 @@ void ConferenceController::sendSharedScreen(int fd, uint nodeId)
 {
     GstElement *source = gst_element_factory_make("pipewiresrc", nullptr);
     if (!source) {
-        setErrorMessage(tr("Kitsi is missing the PipeWire support needed to share a screen."));
+        setErrorMessage(i18n("Kitsi is missing the PipeWire support needed to share a screen."));
         return;
     }
 
@@ -1236,7 +1238,7 @@ void ConferenceController::sendSharedScreen(int fd, uint nodeId)
     GstCaps *wanted = gst_caps_new_empty_simple("video/x-raw");
     GstElement *wrapped = CameraSource::wrap(source, wanted);
     if (!wrapped) {
-        setErrorMessage(tr("The shared picture could not be prepared."));
+        setErrorMessage(i18n("The shared picture could not be prepared."));
         return;
     }
 
@@ -1284,8 +1286,8 @@ void ConferenceController::handleCameraFailure(const QString &reason)
     }
 
     setCameraEnabled(false);
-    setErrorMessage(tr("Kitsi could not reach the camera, so it has been switched off. "
-                       "Everyone else in the call is unaffected."));
+    setErrorMessage(i18n("Kitsi could not reach the camera, so it has been switched off. "
+                         "Everyone else in the call is unaffected."));
 }
 
 void ConferenceController::applyMuteState()

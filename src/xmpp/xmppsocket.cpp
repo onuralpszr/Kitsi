@@ -3,6 +3,8 @@
 
 #include "xmppsocket.h"
 
+#include <KLocalizedString>
+
 #include <QDomDocument>
 #include <QNetworkRequest>
 #include <QWebSocket>
@@ -25,15 +27,15 @@ QString explain(QAbstractSocket::SocketError error)
     switch (error) {
     case QAbstractSocket::HostNotFoundError:
     case QAbstractSocket::ConnectionRefusedError:
-        return XmppSocket::tr("That conference server could not be reached. Check the address and your connection.");
+        return i18n("That conference server could not be reached. Check the address and your connection.");
     case QAbstractSocket::SocketTimeoutError:
-        return XmppSocket::tr("The conference server is not answering.");
+        return i18n("The conference server is not answering.");
     case QAbstractSocket::SslHandshakeFailedError:
-        return XmppSocket::tr("The connection to the conference server could not be secured.");
+        return i18n("The connection to the conference server could not be secured.");
     case QAbstractSocket::RemoteHostClosedError:
-        return XmppSocket::tr("The conference server ended the connection.");
+        return i18n("The conference server ended the connection.");
     default:
-        return XmppSocket::tr("The connection to the conference was interrupted.");
+        return i18n("The connection to the conference was interrupted.");
     }
 }
 }
@@ -112,7 +114,7 @@ void XmppSocket::handleTextMessage(const QString &message)
     const auto result = document.setContent(message, QDomDocument::ParseOption::UseNamespaceProcessing);
     if (!result) {
         qCWarning(KITSI_XMPP) << "Received a frame that is not valid XML:" << result.errorMessage;
-        Q_EMIT errorOccurred(tr("The conference server sent something Kitsi could not read."));
+        Q_EMIT errorOccurred(i18n("The conference server sent something Kitsi could not read."));
         return;
     }
 

@@ -3,6 +3,8 @@
 
 #include "videopipeline.h"
 
+#include <KLocalizedString>
+
 #include <QQuickItem>
 #include <QTimer>
 
@@ -34,14 +36,14 @@ void VideoPipeline::startCapture(GstElement *sink, GstElement *source)
         discardUnused(source);
         discardUnused(sink);
         Q_EMIT failed(
-            source ? tr("The video display could not be prepared.") : tr("That camera is no longer available."));
+            source ? i18n("The video display could not be prepared.") : i18n("That camera is no longer available."));
         return;
     }
 
     if (run(sink, source)) {
         Q_EMIT started();
     } else {
-        Q_EMIT failed(m_lastFailure.isEmpty() ? tr("The camera could not be started.") : m_lastFailure);
+        Q_EMIT failed(m_lastFailure.isEmpty() ? i18n("The camera could not be started.") : m_lastFailure);
     }
 }
 
@@ -63,7 +65,7 @@ bool VideoPipeline::run(GstElement *sink, GstElement *source)
     // On its own the camera has nothing to wait on, so the same refusal is just a
     // refusal, and it is found before there is anything to be caught in.
     if (gst_element_set_state(source, GST_STATE_PAUSED) == GST_STATE_CHANGE_FAILURE) {
-        m_lastFailure = tr("The camera refused to start.");
+        m_lastFailure = i18n("The camera refused to start.");
         qCWarning(KITSI_MEDIA) << "The camera refused to start on its own, so nothing is built around it";
         gst_element_set_state(source, GST_STATE_NULL);
         discardUnused(source);
@@ -83,7 +85,7 @@ bool VideoPipeline::run(GstElement *sink, GstElement *source)
     GstElement *glconvert = gst_element_factory_make("glcolorconvert", nullptr);
 
     if (!pipeline || !convert || !scale || !upload || !glconvert) {
-        m_lastFailure = tr("A GStreamer element needed to show video is missing.");
+        m_lastFailure = i18n("A GStreamer element needed to show video is missing.");
         qCWarning(KITSI_MEDIA) << "A GStreamer element needed for preview is missing";
         // Unref whatever did get made so a missing plugin does not leak.
         const auto discard = discardUnused;
@@ -101,14 +103,14 @@ bool VideoPipeline::run(GstElement *sink, GstElement *source)
     gst_bin_add_many(GST_BIN(pipeline), source, convert, scale, upload, glconvert, sink, nullptr);
 
     if (!gst_element_link_many(source, convert, scale, upload, glconvert, sink, nullptr)) {
-        m_lastFailure = tr("The camera's format could not be connected to the display.");
+        m_lastFailure = i18n("The camera's format could not be connected to the display.");
         qCWarning(KITSI_MEDIA) << "Could not link the preview pipeline";
         gst_object_unref(pipeline);
         return false;
     }
 
     if (gst_element_set_state(pipeline, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
-        m_lastFailure = tr("The camera refused to start.");
+        m_lastFailure = i18n("The camera refused to start.");
         qCWarning(KITSI_MEDIA) << "The camera refused to start";
         gst_element_set_state(pipeline, GST_STATE_NULL);
         gst_object_unref(pipeline);

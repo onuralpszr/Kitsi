@@ -44,6 +44,8 @@ ecm_set_disabled_deprecation_versions(
     KF 6.10.0
 )
 
+add_definitions(-DTRANSLATION_DOMAIN=\"kitsi\")
+
 add_subdirectory(src)
 add_subdirectory(tools)
 
@@ -53,6 +55,8 @@ endif()
 
 install(FILES org.kde.kitsi.desktop DESTINATION ${KDE_INSTALL_APPDIR})
 install(FILES org.kde.kitsi.metainfo.xml DESTINATION ${KDE_INSTALL_METAINFODIR})
+
+ki18n_install(po)
 
 file(GLOB_RECURSE ALL_CLANG_FORMAT_SOURCE_FILES src/*.cpp src/*.h tools/*.cpp tools/*.h autotests/*.cpp autotests/*.h)
 kde_clang_format(${ALL_CLANG_FORMAT_SOURCE_FILES})

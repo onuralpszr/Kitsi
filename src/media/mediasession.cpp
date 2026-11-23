@@ -3,6 +3,8 @@
 
 #include "mediasession.h"
 
+#include <KLocalizedString>
+
 #include <QRandomGenerator>
 #include <QTimer>
 
@@ -453,7 +455,7 @@ void MediaSession::start(const QString &remoteOfferSdp, const MediaSession::Loca
 
     if (!m_pipeline || !m_webrtc) {
         qCWarning(KITSI_MEDIA) << "Cannot start the call:" << "webrtcbin is missing";
-        Q_EMIT startFailed(tr("Kitsi is missing the GStreamer WebRTC plugin."));
+        Q_EMIT startFailed(i18n("Kitsi is missing the GStreamer WebRTC plugin."));
         stop();
         abandon();
         return;
@@ -466,7 +468,7 @@ void MediaSession::start(const QString &remoteOfferSdp, const MediaSession::Loca
 
     if (!buildPlaybackChain()) {
         qCWarning(KITSI_MEDIA) << "Cannot start the call:" << "the playback chain could not be built";
-        Q_EMIT startFailed(tr("The speakers could not be connected to the call."));
+        Q_EMIT startFailed(i18n("The speakers could not be connected to the call."));
         stop();
         abandon();
         return;
@@ -474,7 +476,7 @@ void MediaSession::start(const QString &remoteOfferSdp, const MediaSession::Loca
 
     if (streams.audioSource && !buildAudioSendBranch(streams.audioSource, streams.opusPayloadType)) {
         qCWarning(KITSI_MEDIA) << "Cannot start the call:" << "the microphone branch could not be built";
-        Q_EMIT startFailed(tr("The microphone could not be connected to the call."));
+        Q_EMIT startFailed(i18n("The microphone could not be connected to the call."));
         // The camera never reached a bin, so it is still ours to let go of.
         discard(streams.videoSource);
         stop();
@@ -504,7 +506,7 @@ void MediaSession::start(const QString &remoteOfferSdp, const MediaSession::Loca
         m_videoMuted = true;
 
         QMetaObject::invokeMethod(
-            this, [this]() { Q_EMIT cameraFailed(tr("The camera is being used by another program.")); },
+            this, [this]() { Q_EMIT cameraFailed(i18n("The camera is being used by another program.")); },
             Qt::QueuedConnection);
     } else if (camera) {
         // Put down again now that the question has been answered. Left running, it
@@ -518,7 +520,7 @@ void MediaSession::start(const QString &remoteOfferSdp, const MediaSession::Loca
     qCDebug(KITSI_MEDIA) << "Building the branch that sends our picture";
     if (camera && !buildVideoSendBranch(camera, streams.vp8PayloadType, streams.receivableVideoCodecs)) {
         qCWarning(KITSI_MEDIA) << "Cannot start the call:" << "the camera branch could not be built";
-        Q_EMIT startFailed(tr("The camera could not be connected to the call."));
+        Q_EMIT startFailed(i18n("The camera could not be connected to the call."));
         stop();
         return;
     }
@@ -579,7 +581,7 @@ void MediaSession::start(const QString &remoteOfferSdp, const MediaSession::Loca
         }
 
         if (!m_cameraStopped || gst_element_set_state(m_pipeline, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
-            Q_EMIT startFailed(tr("The call could not be started."));
+            Q_EMIT startFailed(i18n("The call could not be started."));
             stop();
             return;
         }
@@ -611,7 +613,7 @@ void MediaSession::start(const QString &remoteOfferSdp, const MediaSession::Loca
     if (!parsed || gst_sdp_message_medias_len(offer) == 0) {
         gst_sdp_message_free(offer);
         qCWarning(KITSI_MEDIA) << "Cannot start the call:" << "the offer could not be parsed";
-        Q_EMIT startFailed(tr("The conference sent an offer Kitsi could not read."));
+        Q_EMIT startFailed(i18n("The conference sent an offer Kitsi could not read."));
         stop();
         return;
     }
@@ -830,7 +832,7 @@ void MediaSession::replaceVideoSource(GstElement *source)
 
     if (!gst_element_sync_state_with_parent(source)) {
         qCWarning(KITSI_MEDIA) << "The new picture would not start";
-        dropOurCamera(tr("The picture could not be started."));
+        dropOurCamera(i18n("The picture could not be started."));
         return;
     }
 

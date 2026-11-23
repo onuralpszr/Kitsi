@@ -3,6 +3,8 @@
 
 #include "screenportal.h"
 
+#include <KLocalizedString>
+
 #include <QDBusArgument>
 #include <QDBusConnection>
 #include <QDBusInterface>
@@ -80,7 +82,7 @@ void ScreenPortal::requestShare()
 
     QDBusConnection bus = QDBusConnection::sessionBus();
     if (!bus.isConnected()) {
-        fail(tr("The desktop portal is not reachable."));
+        fail(i18n("The desktop portal is not reachable."));
         return;
     }
 
@@ -105,13 +107,13 @@ void ScreenPortal::requestShare()
 void ScreenPortal::onSessionCreated(uint response, const QVariantMap &results)
 {
     if (response != 0) {
-        fail(tr("The desktop would not open a sharing session."));
+        fail(i18n("The desktop would not open a sharing session."));
         return;
     }
 
     m_sessionHandle = results.value(QStringLiteral("session_handle")).toString();
     if (m_sessionHandle.isEmpty()) {
-        fail(tr("The desktop returned no sharing session."));
+        fail(i18n("The desktop returned no sharing session."));
         return;
     }
 
@@ -141,7 +143,7 @@ void ScreenPortal::onSourcesSelected(uint response, const QVariantMap &results)
     Q_UNUSED(results)
 
     if (response != 0) {
-        fail(tr("Sharing was not set up."));
+        fail(i18n("Sharing was not set up."));
         return;
     }
 
@@ -165,7 +167,7 @@ void ScreenPortal::onStarted(uint response, const QVariantMap &results)
     if (response != 0) {
         // One of these is the person changing their mind, which is not a fault.
         forgetSession();
-        Q_EMIT shareFailed(response == 1 ? tr("Sharing was cancelled.") : tr("Sharing was not started."));
+        Q_EMIT shareFailed(response == 1 ? i18n("Sharing was cancelled.") : i18n("Sharing was not started."));
         return;
     }
 
@@ -190,7 +192,7 @@ void ScreenPortal::onStarted(uint response, const QVariantMap &results)
     streams.endArray();
 
     if (!found) {
-        fail(tr("The desktop shared nothing."));
+        fail(i18n("The desktop shared nothing."));
         return;
     }
 
@@ -200,13 +202,13 @@ void ScreenPortal::onStarted(uint response, const QVariantMap &results)
 
     const QDBusMessage reply = QDBusConnection::sessionBus().call(call);
     if (reply.type() == QDBusMessage::ErrorMessage || reply.arguments().isEmpty()) {
-        fail(tr("The desktop would not open a connection to the shared picture."));
+        fail(i18n("The desktop would not open a connection to the shared picture."));
         return;
     }
 
     const QDBusUnixFileDescriptor descriptor = reply.arguments().constFirst().value<QDBusUnixFileDescriptor>();
     if (!descriptor.isValid()) {
-        fail(tr("The desktop returned an unusable connection."));
+        fail(i18n("The desktop returned an unusable connection."));
         return;
     }
 

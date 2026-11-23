@@ -64,6 +64,7 @@ target_link_libraries(kitsicore PUBLIC
     Qt6::Network
     Qt6::WebSockets
     Qt6::Xml
+    KF6::I18n
     PkgConfig::GStreamer
 )
 

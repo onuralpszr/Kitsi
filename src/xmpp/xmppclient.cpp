@@ -3,6 +3,8 @@
 
 #include "xmppclient.h"
 
+#include <KLocalizedString>
+
 #include <QTimer>
 
 #include <QCryptographicHash>
@@ -166,7 +168,7 @@ void XmppClient::onElement(const QDomElement &element)
             // SASL success requires a stream restart before anything else.
             m_socket->sendStreamOpen();
         } else if (tag == QLatin1String("failure")) {
-            Q_EMIT errorOccurred(tr("The conference server refused to let Kitsi in without an account."));
+            Q_EMIT errorOccurred(i18n("The conference server refused to let Kitsi in without an account."));
         }
         return;
     }
@@ -192,7 +194,7 @@ void XmppClient::handleFeatures(const QDomElement &features)
         }
 
         if (!anonymousOffered) {
-            Q_EMIT errorOccurred(tr("This conference server requires an account, which Kitsi cannot use yet."));
+            Q_EMIT errorOccurred(i18n("This conference server requires an account, which Kitsi cannot use yet."));
             return;
         }
 
@@ -225,7 +227,7 @@ void XmppClient::bindResource()
             const QDomElement bind = reply.firstChildElement(QStringLiteral("bind"));
             m_jid = bind.firstChildElement(QStringLiteral("jid")).text();
             if (m_jid.isEmpty()) {
-                Q_EMIT errorOccurred(tr("The conference server did not finish setting up the connection."));
+                Q_EMIT errorOccurred(i18n("The conference server did not finish setting up the connection."));
                 return;
             }
             qCDebug(KITSI_XMPP) << "Bound as" << m_jid;
