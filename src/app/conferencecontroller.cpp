@@ -78,12 +78,12 @@ ConferenceController::ConferenceController(QObject *parent)
     , m_preview(new VideoPipeline(this))
     , m_devices(new MediaDevices(this))
     , m_portal(new CameraPortal(this))
-    , m_screen(new ScreenPortal(this))
     , m_media(new MediaSession(this))
-    , m_bridge(new ColibriChannel(this))
     , m_mediaThread(new QThread(this))
+    , m_bridge(new ColibriChannel(this))
     , m_previewRetryTimer(new QTimer(this))
     , m_tileRetryTimer(new QTimer(this))
+    , m_screen(new ScreenPortal(this))
 {
     // The pipeline is driven across a thread boundary, so both of these have to be
     // something Qt knows how to carry in a queued call.
