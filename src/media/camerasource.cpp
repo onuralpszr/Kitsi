@@ -253,6 +253,12 @@ GstElement *wrap(GstElement *source, GstCaps *wanted)
         g_object_set(source, "provide-clock", FALSE, nullptr);
     }
 
+    // Frames are copied out of PipeWire because the call holds on to some, and a
+    // frame still on screen when its stream is gone crashes when it is handed back.
+    if (g_object_class_find_property(G_OBJECT_GET_CLASS(source), "always-copy")) {
+        g_object_set(source, "always-copy", TRUE, nullptr);
+    }
+
     gst_bin_add(GST_BIN(bin), source);
     GstElement *tail = source;
 
