@@ -32,7 +32,7 @@ int main(int argc, char *argv[])
         i18n("A native Jitsi Meet client for Plasma"), KAboutLicense::GPL_V3, i18n("© 2026 Onuralp SEZER"));
     about.addAuthor(QStringLiteral("Onuralp SEZER"), i18nc("@info:credit", "Maintainer"),
         QStringLiteral("thunderbirdtr@fedoraproject.org"));
-    about.setDesktopFileName(QStringLiteral("org.kde.kitsi"));
+    about.setDesktopFileName(QStringLiteral("io.github.onuralpszr.Kitsi"));
     KAboutData::setApplicationData(about);
 
     // Creating the element forces the plugin to load, which is what registers

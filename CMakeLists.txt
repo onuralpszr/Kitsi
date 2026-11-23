@@ -53,8 +53,8 @@ if (BUILD_TESTING)
     add_subdirectory(autotests)
 endif()
 
-install(FILES org.kde.kitsi.desktop DESTINATION ${KDE_INSTALL_APPDIR})
-install(FILES org.kde.kitsi.metainfo.xml DESTINATION ${KDE_INSTALL_METAINFODIR})
+install(FILES io.github.onuralpszr.Kitsi.desktop DESTINATION ${KDE_INSTALL_APPDIR})
+install(FILES io.github.onuralpszr.Kitsi.metainfo.xml DESTINATION ${KDE_INSTALL_METAINFODIR})
 
 ki18n_install(po)
 

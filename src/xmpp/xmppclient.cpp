@@ -109,7 +109,7 @@ QString XmppClient::randomId(int bytes)
     return id;
 }
 
-QString XmppClient::capsNode() { return QStringLiteral("https://apps.kde.org/kitsi"); }
+QString XmppClient::capsNode() { return QStringLiteral("https://github.com/onuralpszr/Kitsi"); }
 
 QString XmppClient::capsHash()
 {

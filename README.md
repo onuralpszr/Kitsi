@@ -81,7 +81,7 @@ usual data directories rather than next to the binary. Run `build/bin/kitsi` wit
 installing and the portal cannot place it, which it reports as:
 
 ```
-Could not register app ID: App info not found for 'org.kde.kitsi'
+Could not register app ID: App info not found for 'io.github.onuralpszr.Kitsi'
 ```
 
 It is harmless while the camera can be opened directly, and it matters in a sandbox where the
@@ -89,8 +89,8 @@ portal is the only route to one. Either install properly, or point a copy of the
 the build:
 
 ```
-sed "s|^Exec=kitsi|Exec=$PWD/build/bin/kitsi|" org.kde.kitsi.desktop \
-    > ~/.local/share/applications/org.kde.kitsi.desktop
+sed "s|^Exec=kitsi|Exec=$PWD/build/bin/kitsi|" io.github.onuralpszr.Kitsi.desktop \
+    > ~/.local/share/applications/io.github.onuralpszr.Kitsi.desktop
 ```
 
 ### Dependencies

@@ -2,7 +2,7 @@
 <!-- SPDX-FileCopyrightText: 2026 Onuralp SEZER <thunderbirdtr@fedoraproject.org> -->
 <!-- SPDX-License-Identifier: CC0-1.0 -->
 <component type="desktop-application">
-  <id>org.kde.kitsi</id>
+  <id>io.github.onuralpszr.Kitsi</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
   <name>Kitsi</name>
@@ -15,10 +15,10 @@
       application.
     </p>
   </description>
-  <launchable type="desktop-id">org.kde.kitsi.desktop</launchable>
-  <url type="homepage">https://invent.kde.org/</url>
-  <developer id="org.kde">
-    <name>KDE Community</name>
+  <launchable type="desktop-id">io.github.onuralpszr.Kitsi.desktop</launchable>
+  <url type="homepage">https://github.com/onuralpszr/Kitsi</url>
+  <developer id="io.github.onuralpszr">
+    <name>Onuralp SEZER</name>
   </developer>
   <provides>
     <binary>kitsi</binary>
