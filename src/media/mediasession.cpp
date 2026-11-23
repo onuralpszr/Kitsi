@@ -34,11 +34,8 @@ constexpr int VideoBitrate = 700000;
  */
 constexpr int EncodedWidth = 640;
 constexpr int EncodedHeight = 360;
-/** How many pictures a second go out, whatever the source produces. */
-constexpr int SendFramerate = 30;
-
-/** How far apart keyframes may be, in frames. Roughly three seconds at 30 fps. */
-constexpr int KeyframeDistance = 90;
+/** How far apart keyframes may be, in seconds, so somebody joining is not left waiting for a picture. */
+constexpr int KeyframeSeconds = 3;
 
 /**
  * How hard the encoder is allowed to think, from 0 to 16.
@@ -362,9 +359,9 @@ bool MediaSession::buildVideoSendBranch(
     // how long the first should be shown for. On a camera that wait is the next
     // frame and nobody notices. On a screen it is however long until the next thing
     // moves, so what is being shared always arrives one movement late.
-    GstCaps *pacedCaps = gst_caps_new_simple("video/x-raw", "framerate", GST_TYPE_FRACTION, SendFramerate, 1, nullptr);
-    g_object_set(paced, "caps", pacedCaps, nullptr);
-    gst_caps_unref(pacedCaps);
+    m_videoPace = paced;
+    m_videoEncoder = encoder;
+    applySendFramerate();
 
     GstCaps *scaledCaps = gst_caps_new_simple(
         "video/x-raw", "width", G_TYPE_INT, EncodedWidth, "height", G_TYPE_INT, EncodedHeight, nullptr);
@@ -374,8 +371,7 @@ bool MediaSession::buildVideoSendBranch(
     // deadline 1 is the realtime mode: encode within one frame interval and accept
     // whatever quality that buys. Anything slower shows up as latency in the call.
     g_object_set(encoder, "deadline", G_GINT64_CONSTANT(1), "target-bitrate", VideoBitrate, "end-usage", 1, "cpu-used",
-        EncoderSpeed, "threads", 4, "lag-in-frames", 0, "error-resilient", 1, "keyframe-max-dist", KeyframeDistance,
-        nullptr);
+        EncoderSpeed, "threads", 4, "lag-in-frames", 0, "error-resilient", 1, nullptr);
 
     // Jitsi reads the picture id to tell frames apart when it forwards a stream, so
     // the long form is what the bridge expects to find.
@@ -430,7 +426,6 @@ bool MediaSession::buildVideoSendBranch(
     }
 
     m_videoValve = valve;
-    m_videoEncoder = encoder;
     m_videoTee = tee;
     m_videoEntry = queue;
     m_videoSource = videoSource;
@@ -755,6 +750,26 @@ void MediaSession::setAudioMuted(bool muted)
     if (m_audioValve) {
         g_object_set(m_audioValve, "drop", muted ? TRUE : FALSE, nullptr);
     }
+}
+
+void MediaSession::setSendFramerate(int framerate)
+{
+    if (framerate <= 0 || framerate == m_sendFramerate) {
+        return;
+    }
+    m_sendFramerate = framerate;
+    applySendFramerate();
+}
+
+void MediaSession::applySendFramerate()
+{
+    if (!m_videoPace || !m_videoEncoder) {
+        return;
+    }
+    GstCaps *caps = gst_caps_new_simple("video/x-raw", "framerate", GST_TYPE_FRACTION, m_sendFramerate, 1, nullptr);
+    g_object_set(m_videoPace, "caps", caps, nullptr);
+    gst_caps_unref(caps);
+    g_object_set(m_videoEncoder, "keyframe-max-dist", m_sendFramerate * KeyframeSeconds, nullptr);
 }
 
 void MediaSession::setVideoMuted(bool muted)
@@ -1334,6 +1349,7 @@ void MediaSession::stop()
     m_audioValve = nullptr;
     m_videoValve = nullptr;
     m_videoEncoder = nullptr;
+    m_videoPace = nullptr;
     m_videoTee = nullptr;
     m_videoEntry = nullptr;
     m_videoSource = nullptr;

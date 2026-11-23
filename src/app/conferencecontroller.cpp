@@ -407,6 +407,19 @@ void ConferenceController::setMicrophoneId(const QString &id)
     saveSettings();
 }
 
+int ConferenceController::frameRate() const { return m_frameRate; }
+
+void ConferenceController::setFrameRate(int frameRate)
+{
+    if (m_frameRate == frameRate || frameRate <= 0) {
+        return;
+    }
+    m_frameRate = frameRate;
+    Q_EMIT frameRateChanged();
+    saveSettings();
+    QMetaObject::invokeMethod(m_media, "setSendFramerate", Qt::QueuedConnection, Q_ARG(int, m_frameRate));
+}
+
 bool ConferenceController::cameraEnabled() const { return m_cameraEnabled; }
 
 void ConferenceController::setCameraEnabled(bool enabled)
@@ -853,6 +866,7 @@ void ConferenceController::answerOffer()
 
     m_media->setAudioMuted(!m_microphoneEnabled);
     m_media->setVideoMuted(!m_cameraEnabled);
+    m_media->setSendFramerate(m_frameRate);
 
     m_sentCameraToCall = streams.videoSource != nullptr;
     QMetaObject::invokeMethod(m_media, "start", Qt::QueuedConnection, Q_ARG(QString, m_offer.sdp),
@@ -1468,6 +1482,7 @@ void ConferenceController::loadSettings()
     m_microphoneId = group.readEntry("MicrophoneId", QString());
     m_cameraEnabled = group.readEntry("CameraEnabled", true);
     m_microphoneEnabled = group.readEntry("MicrophoneEnabled", true);
+    m_frameRate = group.readEntry("FrameRate", 30);
 }
 
 void ConferenceController::saveSettings()
@@ -1480,5 +1495,6 @@ void ConferenceController::saveSettings()
     group.writeEntry("MicrophoneId", m_microphoneId);
     group.writeEntry("CameraEnabled", m_cameraEnabled);
     group.writeEntry("MicrophoneEnabled", m_microphoneEnabled);
+    group.writeEntry("FrameRate", m_frameRate);
     group.sync();
 }

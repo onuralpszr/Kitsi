@@ -43,6 +43,7 @@ class ConferenceController : public QObject
     Q_PROPERTY(bool screenSharing READ screenSharing NOTIFY screenSharingChanged)
     Q_PROPERTY(bool screenSharingAvailable READ screenSharingAvailable CONSTANT)
     Q_PROPERTY(bool microphoneEnabled READ microphoneEnabled WRITE setMicrophoneEnabled NOTIFY microphoneEnabledChanged)
+    Q_PROPERTY(int frameRate READ frameRate WRITE setFrameRate NOTIFY frameRateChanged)
 
     Q_PROPERTY(State state READ state NOTIFY stateChanged)
     Q_PROPERTY(bool isModerator READ isModerator NOTIFY isModeratorChanged)
@@ -85,6 +86,8 @@ public:
     void setCameraEnabled(bool enabled);
     bool microphoneEnabled() const;
     void setMicrophoneEnabled(bool enabled);
+    int frameRate() const;
+    void setFrameRate(int frameRate);
 
     State state() const;
     bool isModerator() const;
@@ -154,6 +157,7 @@ Q_SIGNALS:
     void cameraEnabledChanged();
     void screenSharingChanged();
     void microphoneEnabledChanged();
+    void frameRateChanged();
     void stateChanged();
     void isModeratorChanged();
     void participantCountChanged();
@@ -278,6 +282,7 @@ private:
     QString m_microphoneId;
     bool m_cameraEnabled = true;
     bool m_microphoneEnabled = true;
+    int m_frameRate = 30;
     State m_state = Idle;
     bool m_isModerator = false;
     bool m_mediaConnected = false;

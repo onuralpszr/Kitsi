@@ -131,6 +131,22 @@ Kirigami.Dialog {
                     }
                 }
             }
+
+            FormCard.FormDelegateSeparator {}
+
+            FormCard.FormComboBoxDelegate {
+                text: i18nc("@label:listbox", "Frame rate")
+                description: i18n("A lower rate uses less of your connection and processor, which suits a shared screen.")
+                model: [
+                    { text: i18nc("@item:inlistbox frames per second", "%1 fps", 5), value: 5 },
+                    { text: i18nc("@item:inlistbox frames per second", "%1 fps", 15), value: 15 },
+                    { text: i18nc("@item:inlistbox frames per second", "%1 fps", 30), value: 30 },
+                ]
+                textRole: "text"
+                valueRole: "value"
+                onActivated: dialog.controller.frameRate = currentValue
+                Component.onCompleted: currentIndex = Math.max(0, indexOfValue(dialog.controller.frameRate))
+            }
         }
     }
 }

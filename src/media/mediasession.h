@@ -112,6 +112,8 @@ public Q_SLOTS:
      */
     void setAudioMuted(bool muted);
     void setVideoMuted(bool muted);
+    /** How many pictures a second go out, whatever the source produces. Applies at once during a call. */
+    void setSendFramerate(int framerate);
     /**
      * Sends @p source in place of whatever is being sent now, and takes ownership.
      *
@@ -200,6 +202,7 @@ private:
     /** Links a sink that was handed over before the pipeline had anything to feed it. */
     void connectPendingSinks();
     void attachLocalVideoSink();
+    void applySendFramerate();
     void attachRemoteVideoSink(int id);
     /** Forgets every remote camera, releasing whatever each was holding. */
     void dropRemoteVideos();
@@ -220,6 +223,7 @@ private:
     GstElement *m_videoValve = nullptr;
     GstElement *m_videoEncoder = nullptr;
     GstElement *m_videoTee = nullptr;
+    GstElement *m_videoPace = nullptr;
     /** The camera, kept so it can be released while the camera is switched off. */
     GstElement *m_videoSource = nullptr;
     GstElement *m_localVideoSink = nullptr;
@@ -262,6 +266,7 @@ private:
     bool m_echoProbeReady = false;
     bool m_audioMuted = false;
     bool m_videoMuted = false;
+    int m_sendFramerate = 30;
     /** What we will accept for video, applied once the transceivers know their kind. */
     QList<QPair<QString, int>> m_receivableVideoCodecs;
     int m_videoMediaIndex = -1;
