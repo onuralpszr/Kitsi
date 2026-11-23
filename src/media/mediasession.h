@@ -123,6 +123,8 @@ public Q_SLOTS:
      * puts the previous one back on.
      */
     void replaceVideoSource(GstElement *source);
+    /** Sends @p source in place of the microphone, without renegotiating. Takes ownership. */
+    void replaceAudioSource(GstElement *source);
 
     /**
      * Shows our own camera in @p sink, which is taken over whatever state the
@@ -220,6 +222,8 @@ private:
     GstElement *m_webrtc = nullptr;
     GstElement *m_mixer = nullptr;
     GstElement *m_audioValve = nullptr;
+    GstElement *m_audioSource = nullptr;
+    GstElement *m_audioEntry = nullptr;
     GstElement *m_videoValve = nullptr;
     GstElement *m_videoEncoder = nullptr;
     GstElement *m_videoTee = nullptr;

@@ -387,6 +387,16 @@ void ConferenceController::setCameraId(const QString &id)
     Q_EMIT cameraIdChanged();
     saveSettings();
 
+    if (m_mediaRunning) {
+        // A shared screen is still sent; the new camera follows once sharing stops.
+        if (!m_cameraEnabled) {
+            m_cameraChangedWhileOff = true;
+        } else if (!m_screenSharing) {
+            sendCameraAgain();
+        }
+        return;
+    }
+
     // Switching camera while the preview is up should show the new one at once.
     if (m_previewRunning && m_previewItem) {
         stopPreviewPipeline();
@@ -405,6 +415,11 @@ void ConferenceController::setMicrophoneId(const QString &id)
     m_microphoneId = id;
     Q_EMIT microphoneIdChanged();
     saveSettings();
+
+    if (m_mediaRunning) {
+        GstElement *microphone = createMicrophoneSource();
+        QMetaObject::invokeMethod(m_media, "replaceAudioSource", Qt::QueuedConnection, Q_ARG(GstElement *, microphone));
+    }
 }
 
 int ConferenceController::frameRate() const { return m_frameRate; }
@@ -431,6 +446,11 @@ void ConferenceController::setCameraEnabled(bool enabled)
     m_cameraReopenTries = 0;
     Q_EMIT cameraEnabledChanged();
     saveSettings();
+
+    if (m_mediaRunning && enabled && m_cameraChangedWhileOff && !m_screenSharing) {
+        m_cameraChangedWhileOff = false;
+        sendCameraAgain();
+    }
     applyMuteState();
 
     if (m_mediaRunning) {
@@ -885,6 +905,7 @@ void ConferenceController::answerOffer()
 void ConferenceController::mediaStartFailed(const QString &reason)
 {
     m_mediaRunning = false;
+    m_cameraChangedWhileOff = false;
 
     if (m_sentCameraToCall && !m_cameraFormatRefused) {
         // Very likely the camera refused the format because something else has it.
@@ -918,6 +939,7 @@ void ConferenceController::stopMedia()
 {
     m_bridge->close();
     m_mediaRunning = false;
+    m_cameraChangedWhileOff = false;
     QMetaObject::invokeMethod(m_media, &MediaSession::stop, Qt::QueuedConnection);
     m_remoteVideos.clear();
     m_pendingTiles.clear();

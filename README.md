@@ -30,12 +30,11 @@ Working today:
   and through xdg-desktop-portal when there is no other way to it
 * A prejoin screen for your name, the conference address, and camera and microphone toggles
 * A settings dialog during a call for your name, your Gravatar address and your devices
+* Switching camera or microphone during a call without leaving it
 
 Not working yet:
 
 * Sending anything but VP8. Other codecs are received but not produced.
-* Switching camera or microphone during a call. The choice is saved but the call keeps the
-  device it started with.
 * Retransmission of lost packets, which is the usual reason a picture breaks up.
 * Screen sharing.
 

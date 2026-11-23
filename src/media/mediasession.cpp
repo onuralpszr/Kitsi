@@ -235,6 +235,8 @@ bool MediaSession::buildAudioSendBranch(GstElement *audioSource, int opusPayload
     }
 
     m_audioValve = valve;
+    m_audioSource = audioSource;
+    m_audioEntry = queue;
     return true;
 }
 
@@ -875,6 +877,54 @@ void MediaSession::replaceVideoSource(GstElement *source)
     }
 }
 
+void MediaSession::replaceAudioSource(GstElement *source)
+{
+    if (!m_pipeline || !m_audioEntry || !source) {
+        discard(source);
+        return;
+    }
+
+    // A PipeWire microphone usually provides the clock the whole call runs on, and
+    // with it gone every live source in the pipeline stalls until a new one is chosen.
+    bool clockLeaves = false;
+
+    if (m_audioSource) {
+        GstClock *pipelineClock = gst_element_get_clock(m_pipeline);
+        GstClock *sourceClock = gst_element_provide_clock(m_audioSource);
+        clockLeaves = pipelineClock && pipelineClock == sourceClock;
+        if (pipelineClock) {
+            gst_object_unref(pipelineClock);
+        }
+        if (sourceClock) {
+            gst_object_unref(sourceClock);
+        }
+
+        gst_element_set_locked_state(m_audioSource, TRUE);
+        gst_element_set_state(m_audioSource, GST_STATE_NULL);
+        gst_element_unlink(m_audioSource, m_audioEntry);
+        gst_bin_remove(GST_BIN(m_pipeline), m_audioSource);
+        m_audioSource = nullptr;
+    }
+
+    gst_bin_add(GST_BIN(m_pipeline), source);
+    if (!gst_element_link(source, m_audioEntry)) {
+        qCWarning(KITSI_MEDIA) << "The new microphone could not be joined to the call";
+        gst_element_set_state(source, GST_STATE_NULL);
+        gst_bin_remove(GST_BIN(m_pipeline), source);
+    } else {
+        m_audioSource = source;
+        if (!gst_element_sync_state_with_parent(source)) {
+            qCWarning(KITSI_MEDIA) << "The new microphone would not start";
+        }
+    }
+
+    if (clockLeaves) {
+        gst_pipeline_auto_clock(GST_PIPELINE(m_pipeline));
+        gst_element_set_state(m_pipeline, GST_STATE_PAUSED);
+        gst_element_set_state(m_pipeline, GST_STATE_PLAYING);
+    }
+}
+
 void MediaSession::setLocalVideoSink(GstElement *sink)
 {
     if (m_localVideoAttached || m_localVideoSink == sink) {
@@ -1347,6 +1397,8 @@ void MediaSession::stop()
     m_webrtc = nullptr;
     m_mixer = nullptr;
     m_audioValve = nullptr;
+    m_audioSource = nullptr;
+    m_audioEntry = nullptr;
     m_videoValve = nullptr;
     m_videoEncoder = nullptr;
     m_videoPace = nullptr;

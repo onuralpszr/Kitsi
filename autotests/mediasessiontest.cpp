@@ -108,6 +108,34 @@ private Q_SLOTS:
         session.stop();
     }
 
+    void swapsTheMicrophoneDuringTheCall()
+    {
+        const JingleSdp::Offer offer = capturedOffer();
+        QVERIFY(offer.isValid());
+
+        MediaSession session;
+        QSignalSpy answers(&session, &MediaSession::answerReady);
+        MediaSession::LocalStreams streams = capturedStreams(offer);
+        GstElement *previous = GST_ELEMENT(gst_object_ref(streams.audioSource));
+        session.start(offer.sdp, streams);
+        QVERIFY(answers.wait(15000));
+
+        GstElement *microphone = gst_element_factory_make("audiotestsrc", nullptr);
+        QVERIFY(microphone);
+        gst_object_ref(microphone);
+        session.replaceAudioSource(microphone);
+
+        QVERIFY(!GST_OBJECT_PARENT(previous));
+        QVERIFY(GST_OBJECT_PARENT(microphone));
+        GstPad *pad = gst_element_get_static_pad(microphone, "src");
+        QVERIFY(gst_pad_is_linked(pad));
+        gst_object_unref(pad);
+
+        session.stop();
+        gst_object_unref(microphone);
+        gst_object_unref(previous);
+    }
+
     void turnsTheAnswerIntoASessionAccept()
     {
         const JingleSdp::Offer offer = capturedOffer();

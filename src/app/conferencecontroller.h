@@ -272,6 +272,8 @@ private:
     QList<QPair<int, QPointer<QQuickItem>>> m_pendingTiles;
     /** How many times the camera has been asked for again since it last failed. */
     int m_cameraReopenTries = 0;
+    /** A camera picked while ours was switched off, to be sent once it is back on. */
+    bool m_cameraChangedWhileOff = false;
     ScreenPortal *m_screen = nullptr;
     bool m_screenSharing = false;
     int m_previewAttempts = 0;
