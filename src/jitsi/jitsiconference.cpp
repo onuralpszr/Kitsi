@@ -106,15 +106,18 @@ QString JitsiConference::occupantJidFor(const QString &endpointId) const
     return m_address.roomJid() + QLatin1Char('/') + endpointId;
 }
 
-void JitsiConference::sendChatMessage(const QString &body)
+void JitsiConference::sendChatMessage(const QString &body, const QString &occupantJid)
 {
     if (!m_inRoom || body.isEmpty()) {
         return;
     }
 
-    m_client->sendFrame(QStringLiteral("<message xmlns='jabber:client' to='%1' type='groupchat' id='%2'>"
-                                       "<body>%3</body></message>")
-            .arg(XmppClient::escape(m_address.roomJid()), XmppClient::randomId(), XmppClient::escape(body)));
+    const bool isPrivate = !occupantJid.isEmpty();
+    m_client->sendFrame(QStringLiteral("<message xmlns='jabber:client' to='%1' type='%2' id='%3'>"
+                                       "<body>%4</body></message>")
+            .arg(XmppClient::escape(isPrivate ? occupantJid : m_address.roomJid()),
+                isPrivate ? QStringLiteral("chat") : QStringLiteral("groupchat"), XmppClient::randomId(),
+                XmppClient::escape(body)));
 }
 
 bool JitsiConference::isModerator() const { return m_isModerator; }
@@ -378,7 +381,10 @@ void JitsiConference::onElement(const QDomElement &element)
     }
 
     if (tag == QLatin1String("message")) {
-        if (element.attribute(QStringLiteral("type")) != QLatin1String("groupchat")) {
+        // A private message is a plain chat message sent to us through the room.
+        const QString type = element.attribute(QStringLiteral("type"));
+        const bool isPrivate = type == QLatin1String("chat") && from.startsWith(m_address.roomJid() + QLatin1Char('/'));
+        if (type != QLatin1String("groupchat") && !isPrivate) {
             return;
         }
 
@@ -400,7 +406,7 @@ void JitsiConference::onElement(const QDomElement &element)
             }
         }
 
-        Q_EMIT chatMessageReceived(from, body, timestamp, fromHistory);
+        Q_EMIT chatMessageReceived(from, body, timestamp, fromHistory, isPrivate);
         return;
     }
 

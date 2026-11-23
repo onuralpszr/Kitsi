@@ -126,6 +126,9 @@ public:
         BodyRole,
         TimestampRole,
         IsOwnRole,
+        IsPrivateRole,
+        PeerJidRole,
+        PeerNameRole,
     };
 
     explicit ChatModel(QObject *parent = nullptr);
@@ -134,7 +137,9 @@ public:
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
 
-    void append(const QString &author, const QString &body, const QDateTime &timestamp, bool own);
+    /** A private message carries who it is from, or for, so it can be answered. */
+    void append(const QString &author, const QString &body, const QDateTime &timestamp, bool own,
+        const QString &peerJid = QString(), const QString &peerName = QString());
     void clear();
 
 Q_SIGNALS:
@@ -147,6 +152,8 @@ private:
         QString body;
         QDateTime timestamp;
         bool own = false;
+        QString peerJid;
+        QString peerName;
     };
 
     QList<Message> m_messages;

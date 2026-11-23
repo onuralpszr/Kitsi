@@ -17,6 +17,21 @@ Kirigami.Page {
 
     required property var controller
 
+    /** Who the chat field is writing to privately, or empty for the whole room. */
+    property string privateJid
+    property string privateName
+
+    function messagePrivately(jid: string, name: string) {
+        page.privateJid = jid
+        page.privateName = name
+        chatField.forceActiveFocus()
+    }
+
+    function sendChat() {
+        page.controller.sendChatMessage(chatField.text, page.privateJid)
+        chatField.text = ""
+    }
+
     signal leaveRequested()
 
     title: page.controller.roomName !== "" ? page.controller.roomName : i18nc("@title", "Conference")
@@ -394,9 +409,7 @@ Kirigami.Page {
                         width: participantView.width
                         down: false
                         // Room on the right for the button that sits over the text.
-                        rightPadding: page.controller.isModerator
-                            ? Kirigami.Units.gridUnit * 2
-                            : Kirigami.Units.largeSpacing
+                        rightPadding: Kirigami.Units.gridUnit * 2
 
                         text: participantDelegate.name
 
@@ -432,10 +445,9 @@ Kirigami.Page {
                             anchors.right: parent.right
                             anchors.rightMargin: Kirigami.Units.smallSpacing
                             anchors.verticalCenter: parent.verticalCenter
-                            visible: page.controller.isModerator
                             icon.name: "overflow-menu"
                             display: QQC2.AbstractButton.IconOnly
-                            text: i18nc("@action:button", "Manage this participant")
+                            text: i18nc("@action:button", "More actions for this participant")
                             onClicked: participantMenu.popup()
 
                             QQC2.ToolTip.text: text
@@ -446,20 +458,40 @@ Kirigami.Page {
                                 id: participantMenu
 
                                 QQC2.MenuItem {
+                                    icon.name: "mail-message-new-symbolic"
+                                    text: i18nc("@action:inmenu", "Send a private message")
+                                    onTriggered: page.messagePrivately(participantDelegate.jid, participantDelegate.name)
+                                }
+
+                                QQC2.MenuSeparator {
+                                    visible: page.controller.isModerator
+                                    height: visible ? implicitHeight : 0
+                                }
+
+                                QQC2.MenuItem {
+                                    visible: page.controller.isModerator
+                                    height: visible ? implicitHeight : 0
                                     icon.name: "microphone-sensitivity-muted-symbolic"
                                     text: i18nc("@action:inmenu", "Mute")
                                     onTriggered: page.controller.muteParticipant(participantDelegate.jid, true)
                                 }
 
                                 QQC2.MenuItem {
+                                    visible: page.controller.isModerator
+                                    height: visible ? implicitHeight : 0
                                     icon.name: "camera-off-symbolic"
                                     text: i18nc("@action:inmenu", "Turn camera off")
                                     onTriggered: page.controller.muteParticipant(participantDelegate.jid, false)
                                 }
 
-                                QQC2.MenuSeparator {}
+                                QQC2.MenuSeparator {
+                                    visible: page.controller.isModerator
+                                    height: visible ? implicitHeight : 0
+                                }
 
                                 QQC2.MenuItem {
+                                    visible: page.controller.isModerator
+                                    height: visible ? implicitHeight : 0
                                     icon.name: "list-remove-user-symbolic"
                                     text: i18nc("@action:inmenu", "Remove from the call")
                                     onTriggered: page.controller.kickParticipant(participantDelegate.jid)
@@ -513,6 +545,9 @@ Kirigami.Page {
                         required property string author
                         required property string body
                         required property bool isOwn
+                        required property bool isPrivate
+                        required property string peerJid
+                        required property string peerName
 
                         width: chatView.width
                         implicitHeight: bubble.implicitHeight
@@ -532,6 +567,25 @@ Kirigami.Page {
                             color: messageDelegate.isOwn
                                 ? Kirigami.Theme.highlightColor
                                 : Kirigami.Theme.alternateBackgroundColor
+                            border.width: messageDelegate.isPrivate ? 1 : 0
+                            border.color: Kirigami.Theme.neutralTextColor
+
+                            readonly property bool canReply: messageDelegate.isPrivate && !messageDelegate.isOwn
+
+                            Accessible.role: canReply ? Accessible.Button : Accessible.Grouping
+                            Accessible.name: canReply
+                                ? i18nc("@action:button", "Reply privately to %1", messageDelegate.author)
+                                : ""
+                            Accessible.onPressAction: {
+                                if (canReply) {
+                                    page.messagePrivately(messageDelegate.peerJid, messageDelegate.peerName)
+                                }
+                            }
+
+                            TapHandler {
+                                enabled: bubble.canReply
+                                onTapped: page.messagePrivately(messageDelegate.peerJid, messageDelegate.peerName)
+                            }
 
                             ColumnLayout {
                                 id: column
@@ -547,14 +601,18 @@ Kirigami.Page {
                                     id: name
 
                                     Layout.fillWidth: true
-                                    text: messageDelegate.author
+                                    text: !messageDelegate.isPrivate
+                                        ? messageDelegate.author
+                                        : messageDelegate.isOwn
+                                            ? i18nc("@info a chat message only one person sees", "Privately to %1", messageDelegate.peerName)
+                                            : i18nc("@info a chat message only we see", "Privately from %1", messageDelegate.author)
                                     font: Kirigami.Theme.smallFont
                                     opacity: 0.7
                                     color: messageDelegate.isOwn
                                         ? Kirigami.Theme.highlightedTextColor
                                         : Kirigami.Theme.textColor
                                     elide: Text.ElideRight
-                                    visible: !messageDelegate.isOwn
+                                    visible: !messageDelegate.isOwn || messageDelegate.isPrivate
                                 }
 
                                 QQC2.Label {
@@ -577,6 +635,19 @@ Kirigami.Page {
                     Layout.fillWidth: true
                 }
 
+                Kirigami.InlineMessage {
+                    Layout.fillWidth: true
+                    Layout.margins: Kirigami.Units.smallSpacing
+                    visible: page.privateJid !== ""
+                    type: Kirigami.MessageType.Information
+                    text: i18nc("@info", "Only %1 will see this message", page.privateName)
+                    actions: Kirigami.Action {
+                        icon.name: "dialog-cancel-symbolic"
+                        text: i18nc("@action:button", "Send to everyone")
+                        onTriggered: page.privateJid = ""
+                    }
+                }
+
                 RowLayout {
                     Layout.fillWidth: true
                     Layout.margins: Kirigami.Units.smallSpacing
@@ -586,12 +657,11 @@ Kirigami.Page {
                         id: chatField
 
                         Layout.fillWidth: true
-                        placeholderText: i18nc("@info:placeholder", "Write a message")
+                        placeholderText: page.privateJid !== ""
+                            ? i18nc("@info:placeholder", "Write a private message")
+                            : i18nc("@info:placeholder", "Write a message")
                         enabled: page.controller.state === ConferenceController.Joined
-                        onAccepted: {
-                            page.controller.sendChatMessage(text)
-                            text = ""
-                        }
+                        onAccepted: if (text.trim() !== "") page.sendChat()
                     }
 
                     QQC2.Button {
@@ -599,10 +669,7 @@ Kirigami.Page {
                         display: QQC2.AbstractButton.IconOnly
                         text: i18nc("@action:button", "Send")
                         enabled: chatField.enabled && chatField.text.trim() !== ""
-                        onClicked: {
-                            page.controller.sendChatMessage(chatField.text)
-                            chatField.text = ""
-                        }
+                        onClicked: page.sendChat()
                     }
                 }
             }

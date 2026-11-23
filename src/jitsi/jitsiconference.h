@@ -43,8 +43,8 @@ public:
     void join(const ConferenceAddress &address, const QString &nickname);
     void leave();
 
-    /** Sends a message to the room chat. */
-    void sendChatMessage(const QString &body);
+    /** Sends a message to the room chat, or only to one occupant when one is given. */
+    void sendChatMessage(const QString &body, const QString &occupantJid = QString());
 
     /**
      * Publishes who we are, so other clients can show a picture rather than initials.
@@ -105,9 +105,9 @@ Q_SIGNALS:
      * this is how we hear about it.
      */
     void participantVideoMutedChanged(const QString &occupantJid, bool muted);
-    /** A room chat message. Delayed messages are the room history on join. */
+    /** A chat message, to the room or to us alone. Delayed messages are the room history on join. */
     void chatMessageReceived(
-        const QString &occupantJid, const QString &body, const QDateTime &timestamp, bool fromHistory);
+        const QString &occupantJid, const QString &body, const QDateTime &timestamp, bool fromHistory, bool isPrivate);
     /** The focus offered us a session. The media layer takes over from here. */
     void sessionInitiateReceived(const QDomElement &jingle);
     /** The focus trickled a candidate for the session already under way. */

@@ -167,6 +167,12 @@ QVariant ChatModel::data(const QModelIndex &index, int role) const
         return message.timestamp;
     case IsOwnRole:
         return message.own;
+    case IsPrivateRole:
+        return !message.peerJid.isEmpty();
+    case PeerJidRole:
+        return message.peerJid;
+    case PeerNameRole:
+        return message.peerName;
     default:
         return QVariant();
     }
@@ -179,16 +185,22 @@ QHash<int, QByteArray> ChatModel::roleNames() const
         { BodyRole, QByteArrayLiteral("body") },
         { TimestampRole, QByteArrayLiteral("timestamp") },
         { IsOwnRole, QByteArrayLiteral("isOwn") },
+        { IsPrivateRole, QByteArrayLiteral("isPrivate") },
+        { PeerJidRole, QByteArrayLiteral("peerJid") },
+        { PeerNameRole, QByteArrayLiteral("peerName") },
     };
 }
 
-void ChatModel::append(const QString &author, const QString &body, const QDateTime &timestamp, bool own)
+void ChatModel::append(const QString &author, const QString &body, const QDateTime &timestamp, bool own,
+    const QString &peerJid, const QString &peerName)
 {
     Message message;
     message.author = author;
     message.body = body;
     message.timestamp = timestamp.isValid() ? timestamp : QDateTime::currentDateTime();
     message.own = own;
+    message.peerJid = peerJid;
+    message.peerName = peerName;
 
     beginInsertRows(QModelIndex(), m_messages.size(), m_messages.size());
     m_messages.append(message);

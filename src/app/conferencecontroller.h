@@ -134,7 +134,8 @@ public:
     /** Stops sharing and puts the camera back. */
     Q_INVOKABLE void stopScreenShare();
     Q_INVOKABLE void leave();
-    Q_INVOKABLE void sendChatMessage(const QString &body);
+    /** Sends to the room, or privately to one participant when their jid is given. */
+    Q_INVOKABLE void sendChatMessage(const QString &body, const QString &jid = QString());
 
     /** Moderator only: silences another participant. */
     Q_INVOKABLE void muteParticipant(const QString &jid, bool audio);

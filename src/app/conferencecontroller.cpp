@@ -201,10 +201,12 @@ ConferenceController::ConferenceController(QObject *parent)
     connect(m_conference, &JitsiConference::participantLeft, this, &ConferenceController::dropCamerasOf);
 
     connect(m_conference, &JitsiConference::chatMessageReceived, this,
-        [this](const QString &occupantJid, const QString &body, const QDateTime &timestamp, bool) {
+        [this](const QString &occupantJid, const QString &body, const QDateTime &timestamp, bool, bool isPrivate) {
             const QString own = m_conference->endpointId();
             const bool isOwn = occupantJid.section(QLatin1Char('/'), 1) == own;
-            m_chat.append(m_conference->nicknameFor(occupantJid), body, timestamp, isOwn);
+            const QString author = m_conference->nicknameFor(occupantJid);
+            m_chat.append(
+                author, body, timestamp, isOwn, isPrivate ? occupantJid : QString(), isPrivate ? author : QString());
         });
 
     connect(m_conference, &JitsiConference::sessionInitiateReceived, this, &ConferenceController::startMedia);
@@ -1310,13 +1312,17 @@ void ConferenceController::muteParticipant(const QString &jid, bool audio)
 
 void ConferenceController::kickParticipant(const QString &jid) { m_conference->kickParticipant(jid); }
 
-void ConferenceController::sendChatMessage(const QString &body)
+void ConferenceController::sendChatMessage(const QString &body, const QString &jid)
 {
     const QString trimmed = body.trimmed();
     if (trimmed.isEmpty()) {
         return;
     }
-    m_conference->sendChatMessage(trimmed);
+    m_conference->sendChatMessage(trimmed, jid);
+    // The room echoes what everyone hears, but a private message comes back to nobody.
+    if (!jid.isEmpty()) {
+        m_chat.append(m_displayName, trimmed, QDateTime::currentDateTime(), true, jid, m_conference->nicknameFor(jid));
+    }
 }
 
 bool ConferenceController::needsPortal() const
