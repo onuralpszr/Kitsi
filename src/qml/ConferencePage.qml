@@ -43,6 +43,15 @@ Kirigami.Page {
     // and is released with it, so a page leaving has nothing to hand over.
     Component.onDestruction: page.controller.stopPreview(selfView)
 
+    Component {
+        id: settingsDialog
+
+        SettingsDialog {
+            controller: page.controller
+            onClosed: destroy()
+        }
+    }
+
     // Anchors rather than a RowLayout on purpose. A ColumnLayout nested in a
     // RowLayout fills the width by default, so the sidebar and the video would
     // each claim the whole page and draw on top of one another.
