@@ -435,7 +435,7 @@ Kirigami.Page {
                             QQC2.Label {
                                 Layout.fillWidth: true
                                 text: participantDelegate.moderator
-                                    ? i18nc("@item:inlistbox a participant who is a moderator", "%1 — moderator",
+                                    ? i18nc("@item:inlistbox a participant who is a moderator", "%1 (moderator)",
                                         participantDelegate.name)
                                     : participantDelegate.name
                                 font.bold: participantDelegate.speaking
