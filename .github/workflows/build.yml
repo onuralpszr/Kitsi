@@ -1,0 +1,42 @@
+# SPDX-FileCopyrightText: none
+# SPDX-License-Identifier: CC0-1.0
+
+name: Build
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  fedora:
+    runs-on: ubuntu-latest
+    container: registry.fedoraproject.org/fedora:latest
+    steps:
+      - name: Install dependencies
+        run: >
+          dnf install -y --setopt=install_weak_deps=False
+          git cmake ninja-build gcc-c++ extra-cmake-modules
+          qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtwebsockets-devel
+          kf6-kcoreaddons-devel kf6-ki18n-devel kf6-kconfig-devel kf6-kirigami-devel kf6-knotifications-devel
+          gstreamer1-devel gstreamer1-plugins-base-devel gstreamer1-plugins-bad-free-devel
+          gstreamer1-plugins-good gstreamer1-plugins-good-qt6 gstreamer1-plugin-libav libnice-gstreamer1
+          pipewire-gstreamer appstream desktop-file-utils reuse
+
+      - uses: actions/checkout@v4
+
+      - name: Check metadata
+        run: |
+          appstreamcli validate --no-net io.github.onuralpszr.Kitsi.metainfo.xml
+          desktop-file-validate io.github.onuralpszr.Kitsi.desktop
+          reuse lint
+
+      - name: Build
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          cmake --build build
+
+      - name: Test
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: ctest --test-dir build --output-on-failure
