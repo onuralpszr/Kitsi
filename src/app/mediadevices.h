@@ -26,8 +26,20 @@ class MediaDevices : public QObject
     Q_PROPERTY(QVariantList microphones READ microphones NOTIFY devicesChanged)
 
 public:
-    explicit MediaDevices(QObject *parent = nullptr);
+    explicit MediaDevices(QObject *parent);
     ~MediaDevices() override;
+
+    /** The one instance the interface and the call share. */
+    static MediaDevices *instance();
+    static MediaDevices *create(QQmlEngine *, QJSEngine *);
+
+    /**
+     * Lists the cameras behind a camera portal connection, taking ownership of @p fd.
+     *
+     * Inside a sandbox the cameras are only visible through the connection the portal
+     * hands out, so the regular monitor never sees them.
+     */
+    void addPortalCameras(int fd);
 
     QVariantList cameras() const;
     QVariantList microphones() const;
@@ -77,4 +89,7 @@ private:
 
     GstDeviceMonitor *m_monitor = nullptr;
     QList<GstDevice *> m_devices;
+    GstDeviceProvider *m_portalProvider = nullptr;
+    int m_portalFd = -1;
+    bool m_stopPortalProvider = false;
 };

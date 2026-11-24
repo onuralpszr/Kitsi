@@ -3,12 +3,15 @@
 
 #include "mediadevices.h"
 
+#include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QVariantList>
 #include <QVariantMap>
 
 #include "kitsi_media_debug.h"
 #include "media/camerasource.h"
+
+#include <unistd.h>
 
 namespace {
 /**
@@ -90,10 +93,32 @@ MediaDevices::MediaDevices(QObject *parent)
     refresh();
 }
 
+MediaDevices *MediaDevices::instance()
+{
+    static MediaDevices *devices = new MediaDevices(QCoreApplication::instance());
+    return devices;
+}
+
+MediaDevices *MediaDevices::create(QQmlEngine *, QJSEngine *)
+{
+    MediaDevices *devices = instance();
+    QJSEngine::setObjectOwnership(devices, QJSEngine::CppOwnership);
+    return devices;
+}
+
 MediaDevices::~MediaDevices()
 {
     for (GstDevice *device : std::as_const(m_devices)) {
         gst_object_unref(device);
+    }
+    if (m_portalProvider) {
+        if (m_stopPortalProvider) {
+            gst_device_provider_stop(m_portalProvider);
+        }
+        gst_object_unref(m_portalProvider);
+    }
+    if (m_portalFd >= 0) {
+        ::close(m_portalFd);
     }
     if (m_monitor) {
         gst_device_monitor_stop(m_monitor);
@@ -127,12 +152,80 @@ void MediaDevices::refresh()
     }
     g_list_free(devices);
 
+    if (m_portalProvider) {
+        GList *cameras = gst_device_provider_get_devices(m_portalProvider);
+        for (GList *entry = cameras; entry; entry = entry->next) {
+            GstDevice *device = GST_DEVICE(entry->data);
+            // The monitor shares this provider, so it may list these already.
+            if (gst_device_has_classes(device, "Video/Source") && !m_devices.contains(device)) {
+                m_devices.append(device);
+            } else {
+                gst_object_unref(device);
+            }
+        }
+        g_list_free(cameras);
+    }
+
     // The monitor hands devices back in whatever order its providers answered, so
     // they are sorted here to keep both the list and the saved choices settled.
     std::sort(m_devices.begin(), m_devices.end(), sortsBefore);
 
     qCDebug(KITSI_MEDIA) << "Found" << m_devices.size() << "capture devices";
     Q_EMIT devicesChanged();
+}
+
+void MediaDevices::addPortalCameras(int fd)
+{
+    if (fd < 0) {
+        return;
+    }
+    if (m_portalProvider) {
+        ::close(fd);
+        return;
+    }
+
+    m_portalProvider = gst_device_provider_factory_get_by_name("pipewiredeviceprovider");
+    if (!m_portalProvider) {
+        qCWarning(KITSI_MEDIA) << "No PipeWire device provider to list the portal cameras with";
+        ::close(fd);
+        return;
+    }
+
+    // The portal grants access to each camera in stages after connecting, so they turn
+    // up one by one rather than all at the start.
+    GstBus *bus = gst_device_provider_get_bus(m_portalProvider);
+    gst_bus_set_sync_handler(
+        bus,
+        [](GstBus *, GstMessage *message, gpointer self) {
+            const GstMessageType type = GST_MESSAGE_TYPE(message);
+            if (type == GST_MESSAGE_DEVICE_ADDED || type == GST_MESSAGE_DEVICE_REMOVED) {
+                QMetaObject::invokeMethod(
+                    static_cast<MediaDevices *>(self), &MediaDevices::refresh, Qt::QueuedConnection);
+            }
+            return GST_BUS_DROP;
+        },
+        this, nullptr);
+    gst_object_unref(bus);
+
+    // The monitor holds this provider already, connected nowhere because a sandbox has
+    // no PipeWire socket. It is taken down, started again on the portal connection, and
+    // handed back to the monitor as many times as it was held.
+    int holds = 0;
+    while (gst_device_provider_is_started(m_portalProvider)) {
+        gst_device_provider_stop(m_portalProvider);
+        ++holds;
+    }
+    m_portalFd = fd;
+    g_object_set(m_portalProvider, "fd", fd, nullptr);
+    if (!gst_device_provider_start(m_portalProvider)) {
+        qCWarning(KITSI_MEDIA) << "Could not list the cameras behind the portal";
+    }
+    for (int i = 1; i < holds; ++i) {
+        gst_device_provider_start(m_portalProvider);
+    }
+    m_stopPortalProvider = holds == 0;
+
+    refresh();
 }
 
 QVariantList MediaDevices::devicesOfClass(const QString &prefix) const

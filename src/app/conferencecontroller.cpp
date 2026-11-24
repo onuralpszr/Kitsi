@@ -78,7 +78,7 @@ ConferenceController::ConferenceController(QObject *parent)
     : QObject(parent)
     , m_conference(new JitsiConference(this))
     , m_preview(new VideoPipeline(this))
-    , m_devices(new MediaDevices(this))
+    , m_devices(MediaDevices::instance())
     , m_portal(new CameraPortal(this))
     , m_media(new MediaSession(this))
     , m_mediaThread(new QThread(this))
@@ -127,6 +127,9 @@ ConferenceController::ConferenceController(QObject *parent)
 
     connect(m_portal, &CameraPortal::accessGranted, this, [this]() {
         m_waitingForPortal = false;
+        if (CameraPortal::isSandboxed()) {
+            m_devices->addPortalCameras(m_portal->openRemote());
+        }
         attemptPreview();
     });
 
