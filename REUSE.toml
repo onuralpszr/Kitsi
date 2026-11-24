@@ -13,7 +13,13 @@ SPDX-FileCopyrightText = "2026 Onuralp SEZER <thunderbirdtr@fedoraproject.org>"
 SPDX-License-Identifier = "GPL-3.0-or-later"
 
 [[annotations]]
-path = ["flatpak/*.patch"]
+path = ["flatpak/pipewire-gst-metadata-listener.patch"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Julian Bouzas <julian.bouzas@collabora.com>"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = ["flatpak/gst-plugins-bad-dtls-ecdsa.patch"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2025 Philippe Normand <philn@igalia.com>"
 SPDX-License-Identifier = "LGPL-2.1-or-later"

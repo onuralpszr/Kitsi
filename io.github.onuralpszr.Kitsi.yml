@@ -55,6 +55,23 @@ modules:
       - type: patch
         path: flatpak/gst-plugins-bad-dtls-ecdsa.patch
 
+  # The runtime's PipeWire device provider corrupts itself when the camera portal
+  # changes its permissions after connecting, which is what listing cameras inside
+  # the sandbox does. This is the upstream fix, built against the runtime's PipeWire.
+  - name: pipewire-gst
+    buildsystem: simple
+    build-commands:
+      - meson setup _build --prefix=/app -Dauto_features=disabled -Dgstreamer=enabled -Dgstreamer-device-provider=enabled -Dsession-managers=[]
+        -Dexamples=disabled -Dtests=disabled -Dman=disabled -Ddocs=disabled
+      - ninja -C _build src/gst/libgstpipewire.so
+      - install -Dm755 _build/src/gst/libgstpipewire.so ${FLATPAK_DEST}/lib/gstreamer-1.0/libgstpipewire.so
+    sources:
+      - type: archive
+        url: https://gitlab.freedesktop.org/pipewire/pipewire/-/archive/1.4.9/pipewire-1.4.9.tar.bz2
+        sha256: e606aa3f6d53ec4c56fe35034d35cadfe0bbea1a5275e4e006dd7d1abaec6b92
+      - type: patch
+        path: flatpak/pipewire-gst-metadata-listener.patch
+
   - name: kitsi
     buildsystem: cmake-ninja
     builddir: true
