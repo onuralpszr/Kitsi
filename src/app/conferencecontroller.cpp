@@ -1434,6 +1434,13 @@ GstElement *ConferenceController::createCameraSource()
 
         g_object_set(source, "fd", fd, nullptr);
 
+        // Without these the stream is of no known kind, and the session manager will
+        // not pick a camera for it when none is named below.
+        GstStructure *props = gst_structure_new("props", "media.type", G_TYPE_STRING, "Video", "media.category",
+            G_TYPE_STRING, "Capture", "media.role", G_TYPE_STRING, "Camera", nullptr);
+        g_object_set(source, "stream-properties", props, nullptr);
+        gst_structure_free(props);
+
         // The portal hands over a connection rather than a device, so the camera the
         // user picked has to be named. It has to be the node name: pipewiresrc reads
         // target-object as a name or a serial, and a node id put there resolves to
