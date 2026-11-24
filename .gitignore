@@ -4,3 +4,6 @@ build-*/
 compile_commands.json
 *.user
 *.qmlls.ini
+.flatpak-builder/
+flatpak-build/
+flatpak-repo/

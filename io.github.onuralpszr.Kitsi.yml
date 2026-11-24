@@ -1,0 +1,72 @@
+# SPDX-FileCopyrightText: none
+# SPDX-License-Identifier: CC0-1.0
+
+id: io.github.onuralpszr.Kitsi
+runtime: org.kde.Platform
+runtime-version: '6.11'
+sdk: org.kde.Sdk
+command: kitsi
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  - --device=dri
+  - --talk-name=org.freedesktop.Notifications
+cleanup:
+  - /include
+  - /lib/pkgconfig
+  - '*.a'
+modules:
+  # The runtime has webrtcbin, libnice and SRTP, but not the Qt 6 video sink.
+  - name: gst-plugins-good-qt6
+    buildsystem: meson
+    config-opts:
+      - -Dauto_features=disabled
+      - -Dqt6=enabled
+      - -Dqt-egl=enabled
+      - -Dqt-wayland=enabled
+      - -Dqt-x11=enabled
+      - -Dexamples=disabled
+      - -Dtests=disabled
+      - -Ddoc=disabled
+      - -Dnls=disabled
+    sources:
+      - type: archive
+        url: https://gstreamer.freedesktop.org/src/gst-plugins-good/gst-plugins-good-1.26.11.tar.xz
+        sha256: 001deb0876d5d743cd3448abf74a27adec3fd850012fcb1b00994861bd6c1145
+
+  # The runtime's DTLS makes an RSA certificate, which bridges that only take ECDSA
+  # answer with silence. This is the upstream change from GStreamer 1.28.
+  - name: gst-plugins-bad-dtls
+    buildsystem: meson
+    config-opts:
+      - -Dauto_features=disabled
+      - -Ddtls=enabled
+      - -Dexamples=disabled
+      - -Dtests=disabled
+      - -Ddoc=disabled
+      - -Dnls=disabled
+    sources:
+      - type: archive
+        url: https://gstreamer.freedesktop.org/src/gst-plugins-bad/gst-plugins-bad-1.26.11.tar.xz
+        sha256: 110fb82795f0e569b1e27b12ab9699d35c7762e1ff4db95335d6ac8d1442af3d
+      - type: patch
+        path: flatpak/gst-plugins-bad-dtls-ecdsa.patch
+
+  - name: kitsi
+    buildsystem: cmake-ninja
+    builddir: true
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=RelWithDebInfo
+      - -DBUILD_TESTING=OFF
+    sources:
+      - type: dir
+        path: .
+        skip:
+          - build
+          - .flatpak-builder
+          - flatpak-build
+          - flatpak-repo
+          - flatpak

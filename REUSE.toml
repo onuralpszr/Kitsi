@@ -11,3 +11,9 @@ path = ["screenshots/*.png"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Onuralp SEZER <thunderbirdtr@fedoraproject.org>"
 SPDX-License-Identifier = "GPL-3.0-or-later"
+
+[[annotations]]
+path = ["flatpak/*.patch"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2025 Philippe Normand <philn@igalia.com>"
+SPDX-License-Identifier = "LGPL-2.1-or-later"
