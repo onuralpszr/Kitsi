@@ -403,8 +403,8 @@ bool MediaSession::buildVideoSendBranch(
     g_object_set(caps, "caps", rtpCaps, nullptr);
     gst_caps_unref(rtpCaps);
 
-    gst_bin_add_many(GST_BIN(m_pipeline), videoSource, queue, convert, rate, paced, tee, sendQueue, valve, encoder,
-        payloader, caps, nullptr);
+    gst_bin_add_many(
+        GST_BIN(m_pipeline), queue, convert, rate, paced, tee, sendQueue, valve, encoder, payloader, caps, nullptr);
 
     if (!gst_element_link_many(videoSource, queue, convert, rate, paced, tee, nullptr)
         || !gst_element_link_many(tee, sendQueue, valve, encoder, payloader, caps, nullptr)) {
