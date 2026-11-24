@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <QApplication>
+#include <QIcon>
 #include <QQmlApplicationEngine>
 #include <QQuickStyle>
 #include <QQuickWindow>
@@ -33,6 +34,7 @@ int main(int argc, char *argv[])
     about.addAuthor(QStringLiteral("Onuralp SEZER"), i18nc("@info:credit", "Maintainer"),
         QStringLiteral("thunderbirdtr@fedoraproject.org"));
     about.setDesktopFileName(QStringLiteral("io.github.onuralpszr.Kitsi"));
+    QGuiApplication::setWindowIcon(QIcon::fromTheme(QStringLiteral("io.github.onuralpszr.Kitsi")));
     KAboutData::setApplicationData(about);
 
     // Creating the element forces the plugin to load, which is what registers
