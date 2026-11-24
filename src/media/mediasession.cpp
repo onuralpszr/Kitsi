@@ -1017,6 +1017,11 @@ void MediaSession::attachLocalVideoSink()
         return;
     }
 
+    // Our own picture is shown the moment it is captured. Its timestamps are not on
+    // the clock the call runs on, so a synced sink judged every frame late and kept
+    // only the first one on screen.
+    g_object_set(m_localVideoSink, "sync", FALSE, "qos", FALSE, nullptr);
+
     // The sink goes inside the display bin, so it must not already belong to the
     // pipeline: an element has one parent.
     GstElement *display = buildDisplayChain(m_localVideoSink);
