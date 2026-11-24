@@ -13,6 +13,8 @@
 
 #include <gst/gst.h>
 
+#include "kitsi_version.h"
+
 int main(int argc, char *argv[])
 {
     gst_init(&argc, &argv);
@@ -29,7 +31,7 @@ int main(int argc, char *argv[])
         QQuickStyle::setStyle(QStringLiteral("org.kde.desktop"));
     }
 
-    KAboutData about(QStringLiteral("kitsi"), i18nc("@title", "Kitsi"), QStringLiteral("0.1.0"),
+    KAboutData about(QStringLiteral("kitsi"), i18nc("@title", "Kitsi"), QStringLiteral(KITSI_VERSION_STRING),
         i18n("A native Jitsi Meet client for Plasma"), KAboutLicense::GPL_V3, i18n("© 2026 Onuralp SEZER"));
     about.addAuthor(QStringLiteral("Onuralp SEZER"), i18nc("@info:credit", "Maintainer"),
         QStringLiteral("thunderbirdtr@fedoraproject.org"));

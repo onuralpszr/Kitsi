@@ -24,6 +24,11 @@
     <binary>kitsi</binary>
   </provides>
   <releases>
+    <release version="0.2.0" date="2026-11-24" type="development">
+      <description>
+        <p>Private messages, an emoji picker, a frame rate setting, switching camera or microphone during a call, and a self view that follows the camera.</p>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-08-30" type="development">
       <description>
         <p>Initial development release.</p>

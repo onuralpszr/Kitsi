@@ -1,6 +1,9 @@
 # SPDX-FileCopyrightText: none
 # SPDX-License-Identifier: CC0-1.0
 
+include(ECMSetupVersion)
+ecm_setup_version(${PROJECT_VERSION} VARIABLE_PREFIX KITSI VERSION_HEADER kitsi_version.h)
+
 ecm_qt_declare_logging_category(kitsi_debug_SRCS
     HEADER kitsi_media_debug.h
     IDENTIFIER KITSI_MEDIA
