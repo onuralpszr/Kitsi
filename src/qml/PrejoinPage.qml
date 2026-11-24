@@ -143,13 +143,9 @@ Kirigami.ScrollablePage {
                 textRole: "name"
                 valueRole: "id"
                 displayText: count > 0 ? currentText : i18n("No camera found")
+                // Devices can arrive after the page, and with nothing saved yet the first one is what gets used.
+                currentIndex: count > 0 ? Math.max(0, indexOfValue(page.controller.cameraId)) : -1
                 onActivated: page.controller.cameraId = currentValue
-                Component.onCompleted: {
-                    const index = indexOfValue(page.controller.cameraId)
-                    if (index >= 0) {
-                        currentIndex = index
-                    }
-                }
             }
         }
 
@@ -177,13 +173,8 @@ Kirigami.ScrollablePage {
                 textRole: "name"
                 valueRole: "id"
                 displayText: count > 0 ? currentText : i18n("No microphone found")
+                currentIndex: count > 0 ? Math.max(0, indexOfValue(page.controller.microphoneId)) : -1
                 onActivated: page.controller.microphoneId = currentValue
-                Component.onCompleted: {
-                    const index = indexOfValue(page.controller.microphoneId)
-                    if (index >= 0) {
-                        currentIndex = index
-                    }
-                }
             }
         }
 
